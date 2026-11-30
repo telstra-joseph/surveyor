@@ -73,7 +73,7 @@ p { color: var(--muted); margin-block: .6rem 1rem; }
 .source-feedback p { margin: 0; }
 #source-list { list-style: none; padding: 0; }
 #source-list li { display: flex; align-items: center; gap: .5rem; margin-block: .25rem; }
-#source-list .workbook-position { min-width: 3ch; font-variant-numeric: tabular-nums; }
+#source-list .workbook-position { min-width: 3ch; text-align: end; font-variant-numeric: tabular-nums; }
 #source-list span { overflow-wrap: anywhere; }
 #source-list button { flex: none; min-width: var(--button-size); padding: 0; font-size: 1.25rem; }
 #source-list li > span { flex: 1; }
@@ -428,6 +428,9 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
 #sector-key h5 { margin: 0; font-size: inherit; }
 #sector-key ul { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin: 0; padding: 0; list-style: none; }
 #sector-key li { display: flex; align-items: baseline; gap: .55rem; }
+#sector-legend button { display: inline-flex; align-items: center; gap: .4rem; border-color: transparent; background: transparent; font-weight: 400; }
+#sector-legend button:hover { border-color: var(--accent-ink); }
+#sector-legend button[aria-pressed="true"] { background: var(--accent-ink); color: var(--surface); }
 .actix-site-label { pointer-events: none; }
 #survey-map .survey-point-tooltip,
 .actix-site-label span {

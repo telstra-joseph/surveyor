@@ -58,15 +58,32 @@ export function mapSectors({ sectors, pciRat, categoryLegend }, matchPci) {
   });
 }
 
+const legendCode = carrier => carrier === 'DA' ? 'D' : carrier || '';
+const cellLegendKey = (rat, carrier) => `${rat}:${legendCode(carrier)}`;
+
+export function filterCellOverlay(overlay, selected) {
+  if (!selected.size) return overlay;
+  const { sites, sectors } = overlay;
+  const pciSectors = new Set(sectors.filter(sector => sector.pciColor).map(sectorKey));
+  const includesSite = site => selected.has(cellLegendKey(site.properties.RAT, site.carrier))
+    && (!site.angles || !pciSectors.has(siteSectorKey(site)));
+  return {
+    sites: { ...sites, features: sites.features.filter(includesSite) },
+    sectors: sectors.filter(sector => !sector.pciColor && selected.has(cellLegendKey(sector.rat, sector.carrier))),
+    includesSite,
+  };
+}
+
 export function sectorLegendGroups(sectors) {
   return ['LTE', 'NR'].flatMap(rat => {
     const entries = new Map();
     for (const sector of sectors) {
       // PCI-coloured cells are already explained by the KPI legend.
       if (sector.rat !== rat || sector.pciColor) continue;
-      const code = sector.carrier === 'DA' ? 'D' : sector.carrier;
+      const code = legendCode(sector.carrier);
       const band = carrierBand(rat, sector.carrier);
-      entries.set(code, { label: band ? `${code} ${band} MHz` : code || 'Unknown', color: sectorColor(sector), band });
+      entries.set(code, { key: cellLegendKey(rat, sector.carrier),
+        label: band ? `${code} ${band} MHz` : code || 'Unknown', color: sectorColor(sector), band });
     }
     return entries.size ? [{
       rat,

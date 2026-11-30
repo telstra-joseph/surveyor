@@ -5,17 +5,19 @@ export const theme = {
 };
 
 export const technologyModeKey = 'Technology_Mode';
-export const isPciKpi = key => key === 'LTE_UE_PCI' || key === 'NR_UE_PCI_0';
+export const callAttemptKey = 'Voice_Event_CallAttempt';
 export const callDropKey = 'Voice_Event_CallDrop';
 export const isDropDetected = value => value === 1;
 export const dropLegendEntry = { value: 1, label: 'Drop detected', color: theme.blue };
+const attemptLegendEntry = { value: 1, label: 'Call attempt', color: theme.blue };
+export const mapEventLegendEntry = key => key === callAttemptKey ? attemptLegendEntry : key === callDropKey ? dropLegendEntry : undefined;
 const names = {
   LTE_UE_RSRP: 'LTE RSRP (dBm)', LTE_UE_SINR: 'LTE SINR (dB)',
   NR_UE_RSRP_0: '5G NR RSRP (dBm)', NR_UE_SINR_0: '5G NR SINR (dB)',
   Speech_MOS_POLQA_Score_DL: 'Downlink POLQA MOS',
   App_Throughput_DL: 'Downlink throughput (source units)',
   App_Throughput_UL: 'Uplink throughput (source units)',
-  Voice_Event_CallAttempt: 'Call attempts', Voice_Call_EndResult: 'Call outcomes',
+  [callAttemptKey]: 'Call Attempts', Voice_Call_EndResult: 'Call outcomes',
   [callDropKey]: 'Call drops', Voice_Event_CallSetupFail: 'Call setup failures',
   [technologyModeKey]: 'Technology mode', LTE_Uu_RRC_ECI: 'LTE cell identity',
   LTE_UE_PCI: 'LTE PCI', LTE_UE_EARFCN_DL: 'LTE downlink EARFCN',
@@ -24,15 +26,40 @@ const names = {
 };
 const colors = [theme.blue, theme.coral, '#007266', '#933576', theme.navy, '#955000', '#6540A7', '#496421'];
 export const datasetColor = index => colors[index % colors.length];
-export const metricName = key => names[key] || key.replaceAll('_', ' ');
+const measurementKey = key => key.split(/_sortedby_/i, 1)[0];
+export const scanKpiRat = key => /^(LTE|NR)_Scan_/i.exec(key)?.[1].toUpperCase();
+export const pciKpiRat = key => key === 'LTE_UE_PCI' ? 'LTE' : key === 'NR_UE_PCI_0' ? 'NR'
+  : /^(LTE|NR)_Scan_PCI(?:_\d+)?$/i.exec(measurementKey(key))?.[1].toUpperCase();
+export const channelKpiRat = key => key === 'LTE_UE_EARFCN_DL' ? 'LTE' : key === 'NR_UE_NR_ARFCN_DL_0' ? 'NR'
+  : /^LTE_Scan_EARFCN(?:_\d+)?$/i.test(measurementKey(key)) ? 'LTE'
+  : /^NR_Scan_(?:NR_)?ARFCN(?:_\d+)?$/i.test(measurementKey(key)) ? 'NR' : undefined;
+export const isPciKpi = key => Boolean(pciKpiRat(key));
+function metricUnit(key) {
+  const measurement = measurementKey(key);
+  if (/(?:^|[^a-z0-9])(?:SINR|CINR)(?:[^a-z0-9]|$)/i.test(measurement)) return 'dB';
+  if (/(?:^|[^a-z0-9])RSRP(?:[^a-z0-9]|$)/i.test(measurement)) return 'dBm';
+  return '';
+}
+export const isSignalQualityKpi = key => metricUnit(key) === 'dB';
+export const isRsrpKpi = key => metricUnit(key) === 'dBm';
+export const metricName = key => {
+  if (names[key]) return names[key];
+  const unit = metricUnit(key);
+  return `${key.replaceAll('_', ' ')}${unit ? ` (${unit})` : ''}`;
+};
 export const modes = { histogram: 'Distribution', series: 'Recorded samples', map: 'Map plot', statistics: 'Source statistics' };
 export const format = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 4 }).format;
+export const formatMetricValue = (key, value) => {
+  const unit = metricUnit(key);
+  return `${format(value)}${unit ? ` ${unit}` : ''}`;
+};
 export const deviceName = survey => survey.profile || survey.filename.replace(/\.xlsx$/i, '');
 const shorten = (value, limit) => value.length > limit ? `${value.slice(0, limit - 1)}…` : value;
 
 export function hasMappedSamples(survey, metric) {
-  return metric.key === callDropKey
-    ? metric.series?.some(([row, value]) => isDropDetected(value) && survey.geography[row]?.coords)
+  const event = mapEventLegendEntry(metric.key);
+  return event
+    ? metric.series?.some(([row, value]) => value === event.value && survey.geography[row]?.coords)
     : metric.geoCount > 0;
 }
 

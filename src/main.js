@@ -1,10 +1,10 @@
 import './style.css';
-import { binsPerPage, callDropKey, chart, datasets, deviceName, dropSeriesLegend, escapeMarkup, format, groupDatasets, hasMappedSamples, legend, legendImage, markLimit, metricName, modes, sourceTable, toSvg } from './charts.js';
+import { binsPerPage, callDropKey, chart, datasets, deviceName, dropSeriesLegend, escapeMarkup, format, groupDatasets, hasMappedSamples, legend, legendImage, mapEventLegendEntry, markLimit, metricName, modes, sourceTable, toSvg } from './charts.js';
 import { mapLegendEntryLabel, mapLegendExportEntry, mapLegendFilter, mapPointLegend } from './map-colors.js';
 import { importFiles, orderWorkbookBatch, workerRequest } from './workers.js';
 import { cellDescription, createMapView } from './map-view.js';
 import { supportsMapThresholds } from './map-thresholds.js';
-import { detectedCellOverlay, linkedPciCells, mapSectors, sectorLegendGroups } from './sector-style.js';
+import { detectedCellOverlay, filterCellOverlay, linkedPciCells, mapSectors, sectorLegendGroups } from './sector-style.js';
 import { mapImage, stackImages, svgImage } from './image-export.js';
 import { hasWorkspace, loadImports, loadWorkspace, saveImports, saveWorkspace } from './saved-imports.js';
 import { parseWorkspace, validateWorkspace, workspaceSnapshot } from './workspace.js';
@@ -150,7 +150,7 @@ const list = (element, items) => {
 function setLegendTitle(title) {
   const heading = $('legend-title');
   heading.textContent = title.replace(/ legend$/i, '');
-  heading.hidden = title === 'Legend' || title === 'KPI thresholds';
+  heading.hidden = title === 'Legend';
 }
 
 function renderLegend(title, entries, filter, showCounts = false) {
@@ -160,7 +160,6 @@ function renderLegend(title, entries, filter, showCounts = false) {
   setLegendTitle(title);
   $('legend-filter').hidden = !canFilter;
   $('legend-endpoints').hidden = !canFilter || (active.map?.extent?.[0] === active.map?.extent?.[1]) || !active.map?.valueLegend.length;
-  $('legend-show-all').setAttribute('aria-pressed', 'true');
   $('legend-filter-status').textContent = '';
   const legendList = $('legend');
   legendList.classList.toggle('legend-grid', canFilter);
@@ -197,7 +196,7 @@ function renderLegend(title, entries, filter, showCounts = false) {
     button.setAttribute('aria-controls', 'survey-map');
     button.setAttribute('aria-pressed', 'false');
     button.append(...parts);
-    button.addEventListener('click', () => applyLegendFilter(entry, button));
+    button.addEventListener('click', () => applyLegendFilter(active.isolated === entry ? undefined : entry, button));
     item.replaceChildren(button);
   });
   if (canFilter && active.map?.pciRat && entries.some(entry => entry.cells?.length)) {
@@ -214,14 +213,14 @@ function applyLegendFilter(entry, button) {
   active.isolated = entry;
   active.visibleSamples = active.legendFilter.samples(entry);
   $('legend').querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
-  button?.setAttribute('aria-pressed', 'true');
-  $('legend-show-all').setAttribute('aria-pressed', String(!entry));
+  if (entry) button.setAttribute('aria-pressed', 'true');
   const count = active.visibleSamples.features.length;
   const plotted = mapView.setSamples(active.visibleSamples);
   drawComparisonLayers();
   if (detectedOnly()) refreshSiteOverlay();
   if (active.map.pciRat) {
-    const cells = entry && $('show-sites').checked ? linkedPciCells(active.map, active.visibleSamples) : [];
+    const cells = entry && $('show-sites').checked
+      ? linkedPciCells({ sites: displayedSiteOverlay().sites, pciRat: active.map.pciRat }, active.visibleSamples) : [];
     mapView.fit(cells);
   }
   $('legend-filter-status').textContent = entry
@@ -253,16 +252,43 @@ function siteOverlay() {
   return detectedOnly() ? detectedCellOverlay({ ...overlay, pciRat: map.pciRat }, visibleSamples) : overlay;
 }
 
+function updateCellLegendGroups() {
+  active.siteOverlay = siteOverlay();
+  active.cellLegendGroups = sectorLegendGroups(active.siteOverlay.sectors);
+  const available = new Set(active.cellLegendGroups.flatMap(({ entries }) => entries.map(({ key }) => key)));
+  for (const key of active.selectedCellKeys) if (!available.has(key)) active.selectedCellKeys.delete(key);
+}
+
+function displayedSiteOverlay() {
+  return filterCellOverlay(active.siteOverlay, active.selectedCellKeys);
+}
+
 function refreshSiteOverlay() {
   if (!active?.map) return;
-  active.siteOverlay = siteOverlay();
-  mapView.setSiteOverlay(active.siteOverlay);
+  updateCellLegendGroups();
+  mapView.setSiteOverlay(displayedSiteOverlay());
   renderSectorLegend();
 }
 
-function sectorLegend() {
+function sectorLegend(visibleOnly = false) {
   if (!$('show-sites').checked || active?.mode !== 'map' || !active.map) return [];
-  return sectorLegendGroups(active.siteOverlay.sectors);
+  if (!visibleOnly || !active.selectedCellKeys.size) return active.cellLegendGroups;
+  return sectorLegendGroups(displayedSiteOverlay().sectors);
+}
+
+function updateCellLegendSelection() {
+  const { selectedCellKeys } = active;
+  for (const button of $('sector-legend').querySelectorAll('button[data-cell-key]')) {
+    button.setAttribute('aria-pressed', String(selectedCellKeys.has(button.dataset.cellKey)));
+  }
+}
+
+function selectCellLegendValue(key) {
+  if (!active?.map) return;
+  const { selectedCellKeys } = active;
+  if (!selectedCellKeys.delete(key)) selectedCellKeys.add(key);
+  mapView.setSiteOverlay(displayedSiteOverlay());
+  updateCellLegendSelection();
 }
 
 function renderSectorLegend() {
@@ -272,9 +298,21 @@ function renderSectorLegend() {
     const row = document.createElement('div'), title = document.createElement('h5'), values = document.createElement('ul');
     title.textContent = rat;
     renderSwatches(values, entries);
+    [...values.children].forEach((item, index) => {
+      const { key, label } = entries[index];
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.cellKey = key;
+      button.setAttribute('aria-label', `${rat} ${label}`);
+      button.setAttribute('aria-controls', 'survey-map');
+      button.append(...item.childNodes);
+      button.addEventListener('click', () => selectCellLegendValue(key));
+      item.append(button);
+    });
     row.append(title, values);
     return row;
   }));
+  if (groups.length) updateCellLegendSelection();
 }
 
 function controls() {
@@ -508,16 +546,18 @@ async function renderMap(preserveSelection = false, keepViewport = false) {
     active.map = map;
     updateSiteControls();
     active.visibleSamples = map.samples;
-    active.siteOverlay = siteOverlay();
+    active.selectedCellKeys ??= new Set();
+    updateCellLegendGroups();
     renderSectorLegend();
     const { title, entries, showCounts } = mapPointLegend(active.key, map, active.items);
-    if (active.key === callDropKey) renderLegend(title, entries);
+    if (mapEventLegendEntry(active.key)) renderLegend(title, entries);
     else {
       active.legendFilter = mapLegendFilter(map, entries);
       renderLegend(title, active.legendFilter.entries, active.legendFilter, showCounts);
     }
     active.pages = Math.max(1, Math.ceil(map.samples.features.length / 100));
-    const { plotted, sitesPlotted } = mapView.render({ ...map, ...active.siteOverlay },
+    const visibleOverlay = displayedSiteOverlay();
+    const { plotted, sitesPlotted } = mapView.render({ ...map, ...visibleOverlay },
       $('show-sites').checked, preserveSelection, keepViewport);
     const count = map.samples.features.length, siteCount = map.sites.features.length;
     basemapReady ||= Boolean(count || plan);
@@ -527,7 +567,7 @@ async function renderMap(preserveSelection = false, keepViewport = false) {
     $('map-scale').textContent = map.ueColors ? 'Point colours identify the UE, not the KPI value.' : '';
     sourceStatus('map-status', `${format(count)} ${plan ? `samples on floor plan ${plan.name}` : `geolocated ${count === 1 ? 'sample' : 'samples'}`}`
       + (planar ? ' (not georeferenced: blank basemap, no Actix matching or KML/SHP export).' : ` · ${format(siteCount)} associated Actix ${siteCount === 1 ? 'cell' : 'cells'}.`)
-      + (plotted < count || sitesPlotted < active.siteOverlay.sites.features.length ? ` Map preview shows ${format(plotted)} samples and ${format(sitesPlotted)} cells; GIS downloads include all points.` : ''));
+      + (plotted < count || sitesPlotted < visibleOverlay.sites.features.length ? ` Map preview shows ${format(plotted)} samples and ${format(sitesPlotted)} cells; GIS downloads include all points.` : ''));
     setMapActions(!count);
     if (planar) for (const id of ['download-kml', 'download-shp', 'basemap']) $(id).disabled = true;
     renderPagination();
@@ -991,7 +1031,6 @@ const workbookSort = sortableList($('source-list'), (row, rows, group) => {
 
 function renderWorkbookList() {
   workbookSort.cancel();
-  $('workbook-order-hint').hidden = surveys.length < 2;
   $('source-list').replaceChildren(...surveys.map((survey, index) => {
     const item = document.createElement('li');
     const position = document.createElement('strong');
@@ -1002,7 +1041,7 @@ function renderWorkbookList() {
     position.className = 'workbook-position';
     item.append(position);
     label.className = 'workbook-name';
-    description.textContent = `${deviceName(survey)} · ${survey.filename} · ${format(survey.rows)} series rows`;
+    description.textContent = `${deviceName(survey)} · ${survey.filename}`;
     if (surveys.length > 1) {
       const handle = document.createElement('button');
       handle.type = 'button';
@@ -1242,7 +1281,7 @@ async function exportImage(kind) {
         : legend(active.title, active.items));
       const legends = [key,
         ...comparisons.map(({ name, entries }, index) => asImage(legendImage(`${index + 1} · ${name}`, entries, true))),
-        ...sectorLegend().map(({ rat, entries }) => asImage(legendImage(`Cell legend — ${rat}`, entries)))];
+        ...sectorLegend(true).map(({ rat, entries }) => asImage(legendImage(`Cell legend — ${rat}`, entries)))];
       svg = kind === 'both' ? stackImages(`${active.title} — plot and legend`, currentPlotImage(), ...legends)
         : legends.length > 1 ? stackImages(`${active.title} — legends`, ...legends) : key.svg;
     }
@@ -1344,7 +1383,6 @@ $('plan-confirm').addEventListener('click', () => {
   updatePlanControls();
   $('plan-bearing').focus();
 });
-$('legend-show-all').addEventListener('click', () => applyLegendFilter());
 $('map-legend').addEventListener('change', () => renderMap(true));
 const siteSliders = ['site-size', 'site-transparency'];
 const siteStyle = () => ({ size: $('site-size').valueAsNumber, transparency: $('site-transparency').valueAsNumber });
@@ -1388,13 +1426,13 @@ $('download-kml').addEventListener('click', () => exportMap('kml'));
 $('download-shp').addEventListener('click', () => exportMap('shapefile'));
 
 function renderCatalogs(messages = []) {
-  $('catalog-list').replaceChildren(...snapshots.map(({ rat, day, filename, cells, skipped }) => {
+  $('catalog-list').replaceChildren(...snapshots.map(({ rat, day, filename, skipped }) => {
     const item = document.createElement('li');
     const technology = document.createElement('strong');
     const date = document.createElement('strong');
     technology.textContent = rat;
     date.textContent = day;
-    item.append(technology, ' · ', date, ` · ${filename} · ${format(cells.length)} cells${skipped ? ` (${format(skipped)} rows skipped)` : ''}`);
+    item.append(technology, ' · ', date, ` · ${filename}${skipped ? ` (${format(skipped)} rows skipped)` : ''}`);
     return item;
   }));
   $('catalog-list').hidden = !snapshots.length;
@@ -1474,8 +1512,7 @@ function renderPlans() {
     const item = document.createElement('li');
     const label = document.createElement('span');
     const button = document.createElement('button');
-    label.textContent = `${plan.name} · ${plan.planar ? `not georeferenced (${plan.units})` : 'georeferenced'} · `
-      + `${plan.markers.length ? `${format(plan.markers.length)} markers` : 'no markers'} · ${format(plan.width)}×${format(plan.height)} px`;
+    label.textContent = `${plan.name} · ${plan.planar ? `not georeferenced (${plan.units})` : 'georeferenced'}`;
     button.type = 'button';
     button.className = 'danger-action';
     button.textContent = '×';
@@ -1717,8 +1754,9 @@ $('workspace').addEventListener('click', async () => {
 });
 workspaceDialog.addEventListener('cancel', event => { if (workspaceBusy) event.preventDefault(); });
 $('workspace-file').addEventListener('change', () => {
-  $('workspace-open').disabled = !$('workspace-file').files.length;
-  $('workspace-open-status').textContent = '';
+  const file = $('workspace-file').files[0];
+  $('workspace-open').disabled = !file;
+  $('workspace-open-status').textContent = file ? `Selected workspace: ${file.name}` : '';
 });
 workspaceAction('workspace-save', async () => {
   await saveWorkspace(currentWorkspace());

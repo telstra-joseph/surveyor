@@ -402,11 +402,11 @@ test('PowerPoint numeric map legends use all located points for band and endpoin
 
 test('PowerPoint map legends preserve SINR counts, colours and circular swatches', async () => {
   const entries = [
-    { label: 'Below -5.00 (1) 20%', color: '#FF0000', shape: 'circle' },
-    { label: '≥ -5.00 to < 0.00 (1) 20%', color: '#FFA600', shape: 'circle' },
-    { label: '≥ 0.00 to < 5.00 (1) 20%', color: '#FFFF00', shape: 'circle' },
-    { label: '≥ 5.00 to < 10.00 (1) 20%', color: '#00FF00', shape: 'circle' },
-    { label: '≥ 10.00 (1) 20%', color: '#008000', shape: 'circle' },
+    { label: 'Below -5.00 dB (1) 20%', color: '#FF0000', shape: 'circle' },
+    { label: '≥ -5.00 to < 0.00 dB (1) 20%', color: '#FFA600', shape: 'circle' },
+    { label: '≥ 0.00 to < 5.00 dB (1) 20%', color: '#FFFF00', shape: 'circle' },
+    { label: '≥ 5.00 to < 10.00 dB (1) 20%', color: '#00FF00', shape: 'circle' },
+    { label: '≥ 10.00 dB (1) 20%', color: '#008000', shape: 'circle' },
   ];
   const deck = await makeReport({
     location: 'Test site', keys: ['LTE_UE_SINR'], surveys: [{ filename: 'UE1.xlsx', metrics: [] }],
@@ -420,7 +420,7 @@ test('PowerPoint map legends preserve SINR counts, colours and circular swatches
   const slide = await zip.file('ppt/slides/slide2.xml').async('string');
   assert.equal((slide.match(/prst="ellipse"/g) || []).length, 5);
   assert.match(slide, /srgbClr val="FFA600"/);
-  assert.match(slide, /≥ 10\.00 \(1\) 20%/);
+  assert.match(slide, /≥ 10\.00 dB \(1\) 20%/);
 });
 
 test('PowerPoint fits 32 PCI entries in two columns before continuing a dense legend', async () => {

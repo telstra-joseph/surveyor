@@ -601,6 +601,7 @@ export function createMapView(element, selector, reportError, capture = false, {
   let bounds;
   let fitPoints = [];
   let sitesById = new Map();
+  let includesSite;
   let sectorRadii = new Map();
   let labels = [], footprints = new Map();
   let hovered;
@@ -807,7 +808,10 @@ export function createMapView(element, selector, reportError, capture = false, {
   function drawHoverLinks() {
     if (showHoverLinks && hoveredComparison) {
       const { hit, anchor } = hoveredComparison;
-      drawSiteLinks(hit.siteLinks, anchor, hoverLines, hoverRenderer, id => hit.sites[id]);
+      drawSiteLinks(hit.siteLinks, anchor, hoverLines, hoverRenderer, id => {
+        const site = hit.sites[id];
+        return site && (!includesSite || includesSite(site)) ? site : undefined;
+      });
     } else {
       drawSampleLinks(showHoverLinks && hovered !== selected ? hovered : undefined, hoverLines, hoverRenderer);
     }
@@ -905,9 +909,10 @@ export function createMapView(element, selector, reportError, capture = false, {
     for (const [lon, lat] of fitPoints) bounds.extend([lat, lon]);
     return Math.min(samples.features.length, mapPreviewLimit);
   }
-  function setSiteOverlay({ sites, sectors }) {
+  function setSiteOverlay({ sites, sectors, includesSite: filter }) {
     cells?.remove();
     footprints.clear();
+    includesSite = filter;
     sitesById = new Map(sites.features.map(site => [site.id, site]));
     const popup = (feature, layer) => layer.bindPopup(() => samplePopup(feature.properties));
     const visibleSites = preview(sites);
@@ -931,13 +936,13 @@ export function createMapView(element, selector, reportError, capture = false, {
     drawLinks();
     return visibleSites.features.length;
   }
-  function render({ samples, sites, categoryLegend, thresholdLegend, valueLegend, sectors }, showSites, preserveSelection, keepViewport = false) {
+  function render({ samples, sites, categoryLegend, thresholdLegend, valueLegend, sectors, includesSite }, showSites, preserveSelection, keepViewport = false) {
     if (preserveSelection) clearLayers();
     else clear();
     showActix = showSites;
     hasColorLegend = categoryLegend.length > 0 || thresholdLegend.length > 0 || valueLegend.length > 0;
     const plotted = renderSamples(samples);
-    const sitesPlotted = setSiteOverlay({ sites, sectors });
+    const sitesPlotted = setSiteOverlay({ sites, sectors, includesSite });
     if (selected) {
       const { DEVICE, LOG_ROW, WORKBOOK, SURVEYDAY, NETWORK } = selected.properties;
       selected = samples.features.find(({ properties }) => properties.DEVICE === DEVICE && properties.LOG_ROW === LOG_ROW)

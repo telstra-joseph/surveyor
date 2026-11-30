@@ -1,9 +1,9 @@
-import { datasets } from './charts.js';
+import { channelKpiRat, datasets, pciKpiRat } from './charts.js';
 import { mapImage, svgImage } from './image-export.js';
 import { supportsMapThresholds } from './map-thresholds.js';
 import { createMapView } from './map-view.js';
 import { mapSectors } from './sector-style.js';
-import { mapWorkbook, radioFields } from './geo.js';
+import { mapWorkbook } from './geo.js';
 import { reportMetricName, reportPointLegend } from './report-labels.js';
 
 const dataUrl = blob => new Promise((resolve, reject) => {
@@ -49,7 +49,8 @@ export async function captureReportMaps({ surveys, plans = [], bearing = 0, keys
       const mapBasemap = plan ? 'local' : basemap;
       if (mapBasemap === 'local') view.setBasemap('local');
       // Georeferenced indoor PCI and channel maps use Actix legend labels without rendering site overlays.
-      const catalog = !plan ? snapshots : planar ? [] : snapshots.filter(({ rat }) => radioFields[rat].slice(1).includes(key));
+      const legendRat = pciKpiRat(key) || channelKpiRat(key);
+      const catalog = !plan ? snapshots : planar ? [] : snapshots.filter(({ rat }) => rat === legendRat);
       const { map } = await request({
         type: 'map', key, snapshots: catalog,
         legendMode: multipleWorkbooks && supportsMapThresholds(key) ? (thresholds ? 'thresholds' : 'ue') : 'auto',

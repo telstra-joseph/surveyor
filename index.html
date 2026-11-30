@@ -79,7 +79,7 @@
           <ul id="issues" hidden></ul>
           <details id="sources" open hidden>
             <summary>Imported workbooks</summary>
-            <p id="workbook-order-hint" hidden>Hold the left mouse button and drag across workbook rows, or use their checkboxes. Drag a selected handle or use its Up and Down arrow keys to move the group.</p>
+            <span id="workbook-order-hint" hidden>Use the Up or Down arrow key to move this workbook or the selected group.</span>
             <ul id="source-list" class="sortable-list"></ul>
           </details>
           <details class="actix-imports" open>
@@ -260,7 +260,6 @@
               </label>
               <div id="legend-filter" hidden>
                 <p id="legend-endpoints" hidden>For continuous measurements, the legend entries match the exact endpoints only.</p>
-                <button type="button" id="legend-show-all" aria-controls="survey-map" aria-pressed="true">Show all points</button>
                 <span id="legend-filter-status" role="status"></span>
               </div>
               <ul id="legend"></ul>
@@ -362,7 +361,7 @@
       <p id="workspace-restore-status" class="workspace-status" role="status"></p>
       <div class="workspace-file">
         <label for="workspace-file">Workspace file</label>
-        <input type="file" id="workspace-file" accept=".surveyor.json,.json,application/json">
+        <input type="file" id="workspace-file" class="compact-file" accept=".surveyor.json,.json,application/json">
         <button type="button" id="workspace-open" disabled>Restore from file</button>
         <p id="workspace-open-status" class="workspace-status" role="status"></p>
       </div>

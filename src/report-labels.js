@@ -1,4 +1,4 @@
-import { isPciKpi, metricName, technologyModeKey } from './charts.js';
+import { channelKpiRat, isPciKpi, metricName, technologyModeKey } from './charts.js';
 import { mapLegendEntryLabel, mapLegendFilter, mapPointLegend } from './map-colors.js';
 
 const lteKey = 'LTE_UE_EARFCN_DL';
@@ -22,7 +22,7 @@ export function reportPointLegend(key, map, item) {
 
 export function reportMapLegend(key, legend) {
   if (key === technologyModeKey) return { ...legend, title: 'Legend' };
-  if (key === lteKey || key === nrKey) return {
+  if (channelKpiRat(key)) return {
     title: 'Channel number',
     entries: legend.entries.map(entry => entry.channelBands?.length
       ? { ...entry, label: `${entry.label} — ${entry.channelBands.map(band => `${band} MHz`).join(', ')}` }

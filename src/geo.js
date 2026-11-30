@@ -1,5 +1,5 @@
 import Papa from 'papaparse';
-import { callDropKey, dropLegendEntry, isDropDetected, technologyModeKey } from './charts.js';
+import { channelKpiRat, mapEventLegendEntry, pciKpiRat, scanKpiRat, technologyModeKey } from './charts.js';
 import { colorMapCategories, colorMapValues, isIdentifierKpi } from './map-colors.js';
 import { applyMapThresholds, supportsMapThresholds } from './map-thresholds.js';
 import { carrierBand, carrierCode, sectorKey } from './sector-style.js';
@@ -12,10 +12,28 @@ export const radioFields = {
 
 const radioKeys = new Set(Object.values(radioFields).flat());
 
+const scanRank = key => /(_SortedBy_.+_\d+|_\d+)$/i.exec(key)?.[1].toLowerCase() ?? '';
+
+function scanRadioFields(key, metrics, rat) {
+  const rank = scanRank(key);
+  const find = (fieldRat, usesCommonChannel) => {
+    const keys = metrics.map(metric => metric.key)
+      .filter(field => scanKpiRat(field) === rat && fieldRat(field) === rat);
+    if (keys.includes(key)) return key;
+    const ranks = rank ? [rank] : ['', '_sortedby_rsrp_0', '_0'];
+    if (rank && usesCommonChannel) ranks.push('');
+    return ranks.map(candidate => keys.find(field => scanRank(field) === candidate)).find(Boolean);
+  };
+  return [find(pciKpiRat, false), find(channelKpiRat, true)];
+}
+
 export function mapWorkbook(survey, key, tag, color) {
   const { filename, geography, metrics, network } = survey;
+  const rat = scanKpiRat(key);
+  const fields = rat ? scanRadioFields(key, metrics, rat) : radioKeys;
+  const kept = new Set([key, ...fields]);
   return { tag, color, survey: { filename, geography, network,
-    metrics: metrics.filter(metric => metric.key === key || radioKeys.has(metric.key))
+    metrics: metrics.filter(metric => kept.has(metric.key))
       .map(({ key, series, geoCategories }) => ({ key, series, geoCategories })),
   } };
 }
@@ -183,37 +201,41 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
   const indexes = new Map(), dates = new Map(), sites = new Map();
   const sectors = new Map(), sectorGroups = new Map();
   const features = [];
-  const pciRat = Object.keys(radioFields).find(rat => radioFields[rat][1] === key);
-  const channelRat = Object.keys(radioFields).find(rat => radioFields[rat][2] === key);
+  const pciRat = pciKpiRat(key);
+  const channelRat = channelKpiRat(key);
+  const scanRat = scanKpiRat(key);
   const channelBands = new Map();
   const pciNames = new Map();
   const pciCounts = new Map();
   const isTechnologyMode = key === technologyModeKey;
-  const isCallDrop = key === callDropKey;
+  const event = mapEventLegendEntry(key);
   let min = Infinity, max = -Infinity;
   for (const { survey, tag, color } of workbooks) {
     const metric = survey.metrics.find(item => item.key === key);
     const categories = metric.geoCategories || [];
+    const scanReadings = scanRat ? scanRadioFields(key, survey.metrics, scanRat)
+      .map(field => new Map(survey.metrics.find(item => item.key === field)?.series)) : null;
     const identities = {};
-    if (survey.network !== 'other') {
+    if (!scanRat && survey.network !== 'other') {
       for (const rat of Object.keys(radioFields)) {
         if (snapshots.some(snapshot => snapshot.rat === rat)) identities[rat] = servingIdentities(survey, rat);
       }
     }
     for (const points of isTechnologyMode ? [categories] : [metric.series, categories]) for (const [row, value] of points) {
-      if (isCallDrop && !isDropDetected(value)) continue;
+      if (event && value !== event.value) continue;
       const location = survey.geography[row];
       if (!location?.coords) continue;
       const { coords, day, radio } = location;
       if (typeof value === 'number') { min = Math.min(min, value); max = Math.max(max, value); }
       const props = { KIND: 'KPI sample', KPI: key, VALUE: typeof value === 'number' ? value : null,
         CATEGORY: typeof value === 'string' ? value : '', WORKBOOK: survey.filename, DEVICE: tag, LOG_ROW: row, SURVEYDAY: day,
-        COLOR: isCallDrop ? dropLegendEntry.color : color,
+        COLOR: event?.color ?? color,
         NETWORK: survey.network === 'telstra' ? 'Telstra' : survey.network === 'other' ? 'Non-Telstra evidence' : 'Telstra (assumed)' };
       const sample = { type: 'Feature', geometry: { type: 'Point', coordinates: coords }, properties: props };
       for (const [rat, prefix] of [['LTE', 'L'], ['NR', 'N']]) {
-        const values = radio[rat] || [];
-        const hasRadio = values.some(value => value !== null);
+        if (scanRat && rat !== scanRat) continue;
+        const values = scanReadings ? [null, ...scanReadings.map(readings => readings.get(row))] : radio[rat] || [];
+        const hasRadio = values.some(value => value != null);
         if (!hasRadio && rat !== channelRat) continue;
         if (survey.network === 'other') {
           if (hasRadio) props[`${prefix}_MATCH`] = 'Skipped: non-Telstra evidence';
@@ -284,8 +306,8 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
     }
   }
   const extent = Number.isFinite(min) ? [min, max] : null;
-  const categorical = isTechnologyMode || isCallDrop || isIdentifierKpi(key) || !extent;
-  const categoryLegend = isCallDrop ? (features.length ? [{ ...dropLegendEntry }] : [])
+  const categorical = isTechnologyMode || event || isIdentifierKpi(key) || !extent;
+  const categoryLegend = event ? (features.length ? [{ ...event }] : [])
     : categorical ? colorMapCategories(features) : [];
   if (pciRat) categoryLegend.sort((a, b) => pciCounts.get(b.value) - pciCounts.get(a.value));
   for (const entry of categoryLegend) {
@@ -298,7 +320,7 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
   const thresholdLegend = categorical || (legendMode === 'ue' && !thresholdOverride) ? []
     : applyMapThresholds(key, features, { multipleDevices: legendMode === 'thresholds' || Boolean(thresholdOverride), override: thresholdOverride });
   const ueColors = !categorical && (legendMode === 'ue' || (supportsMapThresholds(key) && !thresholdLegend.length));
-  const valueLegend = !categorical && !ueColors && !thresholdLegend.length ? colorMapValues(features, extent) : [];
+  const valueLegend = !categorical && !ueColors && !thresholdLegend.length ? colorMapValues(key, features, extent) : [];
   const snapshotDays = [...new Set([...indexes.keys()].map(({ day }) => day))].sort();
   return { samples: { type: 'FeatureCollection', features }, sites: { type: 'FeatureCollection', features: [...sites.values()] },
     extent, categoryLegend, thresholdLegend, valueLegend, ueColors, sectors: [...sectors.values()], snapshotDays, pciRat };

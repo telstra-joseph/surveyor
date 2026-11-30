@@ -3,11 +3,11 @@ import test from 'node:test';
 import ExcelJS from 'exceljs';
 import { closestSnapshot, mapFeatures, mapWorkbook, parseActix, radioFields } from '../src/geo.js';
 import { makeKml, makeShapefile } from '../src/gis-export.js';
-import { callDropKey, datasets, legendImage, toSvg } from '../src/charts.js';
+import { callAttemptKey, callDropKey, datasets, legendImage, metricName, toSvg } from '../src/charts.js';
 import { comparisonOffsets, mapComparison, sampleRadius } from '../src/map-comparison.js';
 import { mapLegendExportEntry, mapLegendFilter, mapPointLegend } from '../src/map-colors.js';
 import { applyMapThresholds } from '../src/map-thresholds.js';
-import { detectedCellOverlay, mapSectors, sectorLegendGroups } from '../src/sector-style.js';
+import { detectedCellOverlay, filterCellOverlay, mapSectors, sectorLegendGroups } from '../src/sector-style.js';
 import { parseWorkbook } from '../src/survey.js';
 
 const lte = `SiteID,Latitude,Longitude,Sector_ID,DL_EARFCN,PCI,ECI,Cell_Name
@@ -60,24 +60,85 @@ test('comparison layers retain workbook row identities, coordinates and displaye
   const items = workbooks.map(({ tag, color }) => ({ tag, name: tag, color }));
   const { count, points, entries } = mapComparison({ key, workbooks, items, snapshots: [] });
   assert.equal(count, 2);
-  assert.deepEqual(points.map(point => [point.sample, point.coords, point.value]), [['S2:3', coords, '-85'], ['S5:3', coords, '-125']]);
+  assert.deepEqual(points.map(point => [point.sample, point.coords, point.value]), [['S2:3', coords, '-85 dBm'], ['S5:3', coords, '-125 dBm']]);
   assert.notEqual(points[0].color, points[1].color);
   assert.ok(points.every(point => entries.some(entry => entry.color === point.color)));
 });
 
-test('maps only geolocated call drop events with a single event legend', () => {
-  const metric = { key: callDropKey, geoCount: 4, series: [[1, 0], [2, 1], [3, 2], [4, 1]], geoCategories: [[5, 'unknown']] };
-  const location = { coords: [151.61, -32.81], radio: {} };
-  const survey = { filename: 'UE1.xlsx', metrics: [metric], geography: { 1: location, 2: location, 3: location, 5: location } };
-  const noMappedDrop = { ...survey, geography: { 1: location, 3: location, 5: location } };
-  const items = datasets([survey, noMappedDrop], callDropKey, 'map');
-  assert.deepEqual(items.map(({ tag }) => tag), ['S1']);
-  const map = mapFeatures({ key: callDropKey, workbooks: [mapWorkbook(survey, callDropKey, 'S1', '#000000')],
-    snapshots: [], maxDays: 7, legendMode: 'ue' });
-  const { entries } = mapPointLegend(callDropKey, map, items);
-  assert.deepEqual(entries.map(({ label }) => label), ['Drop detected']);
-  assert.deepEqual(map.samples.features.map(({ properties }) => [properties.LOG_ROW, properties.VALUE, properties.COLOR]),
-    [[2, 1, entries[0].color]]);
+test('maps only geolocated call events with one named legend entry', () => {
+  for (const [key, expectedTitle, expectedLabel] of [
+    [callDropKey, 'Call drops', 'Drop detected'], [callAttemptKey, 'Call Attempts', 'Call attempt'],
+  ]) {
+    const metric = { key, geoCount: 4, series: [[1, 0], [2, 1], [3, 2], [4, 1]], geoCategories: [[5, 'unknown']] };
+    const location = { coords: [151.61, -32.81], radio: {} };
+    const survey = { filename: 'UE1.xlsx', metrics: [metric], geography: { 1: location, 2: location, 3: location, 5: location } };
+    const noMappedEvent = { ...survey, geography: { 1: location, 3: location, 5: location } };
+    const items = datasets([survey, noMappedEvent], key, 'map');
+    assert.deepEqual(items.map(({ tag }) => tag), ['S1']);
+    const makeMap = input => mapFeatures({ key, workbooks: [mapWorkbook(input, key, 'S1', '#000000')],
+      snapshots: [], maxDays: 7, legendMode: 'ue' });
+    const map = makeMap(survey);
+    const { title, entries } = mapPointLegend(key, map, items);
+    assert.equal(title, expectedTitle);
+    assert.deepEqual(entries.map(({ label }) => label), [expectedLabel]);
+    assert.deepEqual(map.samples.features.map(({ properties }) => [properties.LOG_ROW, properties.VALUE, properties.COLOR]),
+      [[2, 1, entries[0].color]]);
+    assert.deepEqual(mapPointLegend(key, makeMap(noMappedEvent), []).entries, []);
+  }
+});
+
+test('scanner colours use the measured KPI, not the sort field', () => {
+  for (const [key, values, bands] of [
+    ['NR_Scan_SS_RSRP_SortedBy_RSRP_0', [-100, -90], ['Moderate: -105 to < -95 dBm', 'Good: ≥ -95 dBm']],
+    ['LTE_Scan_RSRP_SortedBy_RSRP_0', [-115, -116], ['Basic: -115 to < -105 dBm', 'No coverage: < -115 dBm']],
+    ['NR_Scan_Beam_CINR_SortedBy_RSRP_0', [-6, 10], ['Below -5.00 dB', '≥ 10.00 dB']],
+    ['LTE_Scan_RS_CINR_SortedBy_RSRP_0', [0, 5], ['≥ 0.00 to < 5.00 dB', '≥ 5.00 to < 10.00 dB']],
+    ['NR_Scan_PCI_SortedBy_RSRP_0', [1, 2], []],
+  ]) {
+    const survey = { filename: 'scanner.xlsx', metrics: [{ key, series: values.map((value, row) => [row, value]) }],
+      geography: values.map(() => ({ coords: [151, -32], radio: {} })) };
+    const map = mapFeatures({ key, workbooks: [mapWorkbook(survey, key, 'S1', '#000000')], snapshots: [] });
+    if (bands.length) {
+      assert.equal(mapPointLegend(key, map, []).title, metricName(key));
+      assert.deepEqual(map.samples.features.map(({ properties }) => properties.KPI_BAND), bands);
+    } else {
+      assert.deepEqual(map.thresholdLegend, []);
+      assert.deepEqual(map.categoryLegend.map(({ label }) => label), ['1', '2']);
+    }
+  }
+});
+
+test('scan maps match same-row PCI and channel without using UE serving-cell data', () => {
+  for (const [rat, prefix, channelKey, headings, channel, carrier, band] of [
+    ['LTE', 'L', 'LTE_Scan_EARFCN', 'DL_EARFCN,PCI,ECI', 1725, 'F', '700'],
+    ['NR', 'N', 'NR_Scan_NR_ARFCN', 'DL_NR_ARFCN,NR_PCI,NCI', 650000, 'C', '3600'],
+  ]) {
+    const pciKey = `${rat}_Scan_PCI_SortedBy_RSRP_0`;
+    const scanKey = `${rat}_Scan_RSRP_SortedBy_RSRP_0`;
+    const day = '2026-10-13';
+    const snapshot = parseActix(`SiteID,Latitude,Longitude,Azimuth,Beamwidth,${headings},CELL_NAME
+SCAN,-32,151,0,60,${channel},8,123,SCAN${carrier}M1
+UE,-32,151,0,60,${channel},9,124,UE${carrier}M1`, `${rat} ${day}.csv`);
+    const survey = {
+      filename: 'scanner.xlsx',
+      metrics: [
+        { key: pciKey, series: [[0, 8]] },
+        { key: channelKey, series: [[0, channel], [1, channel]] },
+        { key: scanKey, series: [[0, -90], [1, -100]] },
+      ],
+      geography: [0, 1].map(() => ({ coords: [151, -32], day, radio: { [rat]: [124, 9, channel] } })),
+    };
+    const makeMap = key => mapFeatures({ key, snapshots: [snapshot], workbooks: [mapWorkbook(survey, key, 'S1', '#000000')] });
+    const pci = makeMap(pciKey);
+    assert.equal(pci.pciRat, rat);
+    assert.deepEqual(pci.categoryLegend[0].cells, [{ name: `SCAN${carrier}M1`, exact: false }]);
+    assert.equal(pci.samples.features[0].properties[`${prefix}_MATCH`], 'PCI/channel candidate');
+    const channels = makeMap(channelKey);
+    assert.deepEqual(channels.categoryLegend[0].channelBands, [band]);
+    const readings = makeMap(scanKey).samples.features;
+    assert.equal(readings[0].properties[`${prefix}_NAME`], `SCAN${carrier}M1`);
+    assert.equal(readings[1].properties[`${prefix}_MATCH`], 'Unmatched');
+  }
 });
 
 test('groups and deduplicates sector bands without guessing unmapped frequencies', () => {
@@ -89,6 +150,29 @@ test('groups and deduplicates sector bands without guessing unmapped frequencies
     ['LTE', ['H 850e MHz', 'W']],
     ['NR', ['V 850 MHz', 'W 850e MHz', 'X 2600 MHz', 'D 26000 MHz']],
   ]);
+});
+
+test('cell legend selections isolate matching sectors and site markers without mixing LTE and NR', () => {
+  const sectors = [
+    { rat: 'NR', carrier: 'DA', coords: [151, -32], azimuth: 0, beamwidth: 90 },
+    { rat: 'NR', carrier: 'X', coords: [152, -32], azimuth: 0, beamwidth: 90 },
+    { rat: 'LTE', carrier: 'X', coords: [153, -32], azimuth: 0, beamwidth: 90 },
+    { rat: 'NR', carrier: 'X', coords: [154, -32], azimuth: 0, beamwidth: 90, pci: 42, pciColor: '#123456' },
+  ];
+  const features = sectors.map(({ rat, carrier, coords, azimuth, beamwidth, pci }, id) => ({
+    id, properties: { RAT: rat }, carrier, pci,
+    geometry: { type: 'Point', coordinates: coords }, angles: { azimuth, beamwidth },
+  }));
+  const overlay = { sites: { type: 'FeatureCollection', features }, sectors };
+  const nr = sectorLegendGroups(sectors).find(group => group.rat === 'NR');
+  const selected = new Set([nr.entries.find(entry => entry.label === 'X 2600 MHz').key]);
+  const filtered = filterCellOverlay(overlay, selected);
+  assert.deepEqual(filtered.sectors, [sectors[1]]);
+  assert.deepEqual(filtered.sites.features, [features[1]]);
+  assert.equal(filtered.includesSite(features[2]), false);
+  selected.add(nr.entries.find(entry => entry.label === 'D 26000 MHz').key);
+  assert.deepEqual(filterCellOverlay(overlay, selected).sites.features, features.slice(0, 2));
+  assert.equal(filterCellOverlay(overlay, new Set()), overlay);
 });
 
 test('channel legend bands use matching Actix carriers without guessing between ambiguous bands', () => {
@@ -253,11 +337,11 @@ test('uses the same RSRP coverage bands for single-UE LTE and NR maps, including
 test('uses the reference SINR bands, counts and colours at every boundary', () => {
   const values = [-5.01, -5, -.01, 0, 4.99, 5, 9.99, 10, 10.01];
   const bands = [
-    { label: 'Below -5.00', color: '#FF0000' },
-    { label: '≥ -5.00 to < 0.00', color: '#FFA600' },
-    { label: '≥ 0.00 to < 5.00', color: '#FFFF00' },
-    { label: '≥ 5.00 to < 10.00', color: '#00FF00' },
-    { label: '≥ 10.00', color: '#008000' },
+    { label: 'Below -5.00 dB', color: '#FF0000' },
+    { label: '≥ -5.00 to < 0.00 dB', color: '#FFA600' },
+    { label: '≥ 0.00 to < 5.00 dB', color: '#FFFF00' },
+    { label: '≥ 5.00 to < 10.00 dB', color: '#00FF00' },
+    { label: '≥ 10.00 dB', color: '#008000' },
   ];
   for (const key of ['LTE_UE_SINR', 'NR_UE_SINR_0', 'NR_UE_SINR_1', 'NR SS-SINR']) {
     const workbook = {
@@ -273,18 +357,19 @@ test('uses the reference SINR bands, counts and colours at every boundary', () =
     assert.deepEqual(map.samples.features.map(({ properties }) => [properties.KPI_BAND, properties.COLOR]),
       [0, 1, 1, 2, 2, 3, 3, 4, 4].map(index => [bands[index].label, bands[index].color]), key);
     const legend = mapPointLegend(key, map, [workbook]);
+    assert.equal(legend.title, metricName(key));
     assert.equal(legend.showCounts, true);
     const filter = mapLegendFilter(map, legend.entries);
     assert.deepEqual(filter.entries.map(({ count, share }) => [count, share]),
       [[1, '11.1%'], [2, '22.2%'], [2, '22.2%'], [2, '22.2%'], [2, '22.2%']]);
     assert.deepEqual(filter.samples(filter.entries[4]).features.map(({ properties }) => properties.VALUE), [10, 10.01]);
     const exported = filter.entries.map(entry => mapLegendExportEntry(entry, legend.showCounts));
-    assert.equal(exported[0].label, 'Below -5.00 (1) 11.1%');
-    assert.equal(exported[4].label, '≥ 10.00 (2) 22.2%');
+    assert.equal(exported[0].label, 'Below -5.00 dB (1) 11.1%');
+    assert.equal(exported[4].label, '≥ 10.00 dB (2) 22.2%');
     const svg = toSvg(legendImage('SINR', exported));
     assert.equal((svg.match(/<circle /g) || []).length, 5);
     assert.match(svg, /fill="#FFA600"/);
-    assert.match(svg, /≥ 10\.00 \(2\) 22\.2%/);
+    assert.match(svg, /≥ 10\.00 dB \(2\) 22\.2%/);
   }
 });
 
@@ -297,14 +382,14 @@ test('report threshold overrides change points and legend without changing norma
     tag: `S${i + 1}`, color: '#663399',
   }));
   const thresholdOverride = { cuts: [-5, 0, 5, 12], bands: [
-    { label: 'Below -5.00', color: '#FF0000' }, { label: '≥ -5.00 to < 0.00', color: '#FFA600' },
-    { label: '≥ 0.00 to < 5.00', color: '#FFFF00' }, { label: '≥ 5.00 to < 10.00', color: '#00FF00' },
+    { label: 'Below -5.00 dB', color: '#FF0000' }, { label: '≥ -5.00 to < 0.00 dB', color: '#FFA600' },
+    { label: '≥ 0.00 to < 5.00 dB', color: '#FFFF00' }, { label: '≥ 5.00 to < 10.00 dB', color: '#00FF00' },
     { label: 'Excellent', color: '#123456' },
   ] };
   const input = { workbooks, snapshots: [], key, maxDays: 7 };
   const report = mapFeatures({ ...input, legendMode: 'ue', thresholdOverride });
   assert.deepEqual(report.samples.features.map(({ properties }) => [properties.KPI_BAND, properties.COLOR]), [
-    ['≥ -5.00 to < 0.00', '#FFA600'], ['≥ 5 to < 12 dB', '#00FF00'], ['Excellent', '#123456'],
+    ['≥ -5.00 to < 0.00 dB', '#FFA600'], ['≥ 5 to < 12 dB', '#00FF00'], ['Excellent', '#123456'],
   ]);
   assert.deepEqual(report.thresholdLegend.slice(-2), [
     { label: '≥ 5 to < 12 dB', color: '#00FF00' }, { label: 'Excellent', color: '#123456' },
@@ -316,8 +401,8 @@ test('report threshold overrides change points and legend without changing norma
 test('marks below-threshold readings red without colouring missing or above-range readings red', () => {
   const cases = [
     ['NR_UE_RSRP_0', [-115.01, -115], 'No coverage: < -115 dBm'],
-    ['LTE_UE_SINR', [-5.01, -5], 'Below -5.00'],
-    ['NR_UE_SINR_0', [-5.01, -5], 'Below -5.00'],
+    ['LTE_UE_SINR', [-5.01, -5], 'Below -5.00 dB'],
+    ['NR_UE_SINR_0', [-5.01, -5], 'Below -5.00 dB'],
     ['Speech_MOS_POLQA_Score_DL', [2.99, 3], '< 3 MOS'],
     ['App_Throughput_DL', [9_999, 10_000], '< 10 Mbps'],
     ['App_Throughput_UL', [0, 2_000], '< 2 Mbps'],

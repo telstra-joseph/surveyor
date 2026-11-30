@@ -1,3 +1,5 @@
+import { isRsrpKpi, isSignalQualityKpi } from './charts.js';
+
 const neutral = '#717888';
 const belowThreshold = '#FF0000';
 const profile = (cuts, upperInclusive, rows, unit) => ({
@@ -11,17 +13,15 @@ const rsrpCoverage = profile([-115, -105, -95], [], [
   [0, 'No coverage: < -115 dBm', belowThreshold],
 ], 'dBm');
 const sinrBands = profile([-5, 0, 5, 10], [], [
-  [0, 'Below -5.00', belowThreshold],
-  [1, '≥ -5.00 to < 0.00', '#FFA600'],
-  [2, '≥ 0.00 to < 5.00', '#FFFF00'],
-  [3, '≥ 5.00 to < 10.00', '#00FF00'],
-  [4, '≥ 10.00', '#008000'],
+  [0, 'Below -5.00 dB', belowThreshold],
+  [1, '≥ -5.00 to < 0.00 dB', '#FFA600'],
+  [2, '≥ 0.00 to < 5.00 dB', '#FFFF00'],
+  [3, '≥ 5.00 to < 10.00 dB', '#00FF00'],
+  [4, '≥ 10.00 dB', '#008000'],
 ], 'dB');
 
 // Other KPI bands follow the Macquarie Group reference, slides 16, 19 and 22.
 const profiles = new Map([
-  ['LTE_UE_RSRP', rsrpCoverage],
-  ['NR_UE_RSRP_0', rsrpCoverage],
   ['Speech_MOS_POLQA_Score_DL', { ...profile([3, 4], [], [
     [2, '4 to 5 MOS', '#0000FF'],
     [1, '3 to < 4 MOS', '#93FF00'],
@@ -43,8 +43,7 @@ const profiles = new Map([
   ], 'kbps')],
 ]);
 
-export const isSinrKpi = key => /(?:^|[^a-z0-9])SINR(?:[^a-z0-9]|$)/i.test(key);
-export const thresholdProfile = key => isSinrKpi(key) ? sinrBands : profiles.get(key);
+export const thresholdProfile = key => isSignalQualityKpi(key) ? sinrBands : isRsrpKpi(key) ? rsrpCoverage : profiles.get(key);
 export const supportsMapThresholds = key => Boolean(thresholdProfile(key));
 
 export function thresholdRange({ cuts, upperInclusive, unit, max }, interval) {

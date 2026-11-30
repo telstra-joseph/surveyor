@@ -1,5 +1,4 @@
-import { format, isPciKpi, metricName, technologyModeKey } from './charts.js';
-import { isSinrKpi } from './map-thresholds.js';
+import { format, formatMetricValue, isPciKpi, isSignalQualityKpi, mapEventLegendEntry, metricName, technologyModeKey } from './charts.js';
 
 const palette = [
   '#0D54FF', '#D24C11', '#008060', '#972C94', '#C99D00', '#1A2E61', '#DB4380', '#42ADC3',
@@ -92,7 +91,7 @@ export function colorMapCategories(features) {
   return values.map(value => ({ value, label: String(value), color: assigned.get(value).color }));
 }
 
-export function colorMapValues(features, [min, max]) {
+export function colorMapValues(key, features, [min, max]) {
   const low = rgb(gradient.low), high = rgb(gradient.high);
   const missing = features.some(({ properties }) => properties.VALUE === null);
   for (const { properties } of features) {
@@ -100,18 +99,19 @@ export function colorMapValues(features, [min, max]) {
     properties.COLOR = value === null ? gradient.missing : min === max ? gradient.single
       : hex(low.map((channel, index) => Math.round(channel + (value - min) / (max - min) * (high[index] - channel))));
   }
-  const entries = min === max ? [{ value: min, label: format(min), color: gradient.single }]
-    : [{ value: min, label: format(min), color: gradient.low }, { value: max, label: format(max), color: gradient.high }];
+  const entries = [{ value: min, label: formatMetricValue(key, min), color: min === max ? gradient.single : gradient.low }];
+  if (min !== max) entries.push({ value: max, label: formatMetricValue(key, max), color: gradient.high });
   if (missing) entries.push({ value: null, label: 'Non-numeric reading', color: gradient.missing });
   return entries;
 }
 
 export function mapPointLegend(key, map, items) {
   if (isPciKpi(key)) return { title: 'Legend', entries: map.categoryLegend };
-  if (map.categoryLegend.length) return { title: `${metricName(key)} legend`, entries: map.categoryLegend };
-  if (map.thresholdLegend.length) return { title: 'KPI thresholds', entries: map.thresholdLegend, showCounts: isSinrKpi(key) };
-  if (map.valueLegend.length) return { title: 'KPI value', entries: map.valueLegend };
-  return { title: key === technologyModeKey ? 'Technology mode legend' : 'UE legend',
+  const title = metricName(key);
+  if (map.categoryLegend.length || mapEventLegendEntry(key) || key === technologyModeKey) return { title, entries: map.categoryLegend };
+  if (map.thresholdLegend.length) return { title, entries: map.thresholdLegend, showCounts: isSignalQualityKpi(key) };
+  if (map.valueLegend.length) return { title, entries: map.valueLegend };
+  return { title: 'UE legend',
     entries: map.samples.features.length ? items.map(({ tag, name, color }) => ({ value: tag, label: `${tag} ${name}`, color })) : [] };
 }
 
