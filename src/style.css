@@ -423,8 +423,10 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
   border-radius: .25rem;
   background: var(--surface);
   color: var(--ink);
-  font: 700 .75rem/1.35 "Telstra Text", Arial, sans-serif;
+  font: .75rem/1.35 "Telstra Text", Arial, sans-serif;
 }
+#survey-map .survey-point-tooltip strong,
+.actix-site-label span { font-weight: 700; }
 .actix-site-label span {
   display: block;
   transform: translate(var(--site-label-x, 10px), var(--site-label-y, -50%));

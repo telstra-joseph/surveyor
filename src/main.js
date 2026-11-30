@@ -628,7 +628,7 @@ function drawComparisonLayers(fitIfHidden = false) {
   const filter = active.isolated
     ? new Set(active.visibleSamples.features.map(({ properties }) => sampleIdentity(properties))) : undefined;
   mapView.setComparisons(active.comparisons.map(({ key, name, points, sites }) => ({
-    name, points, sites, offset: customComparisonOffsets.get(key),
+    key, name, points, sites, offset: customComparisonOffsets.get(key),
   })), filter, fitIfHidden);
 }
 

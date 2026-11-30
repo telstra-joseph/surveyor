@@ -334,7 +334,7 @@ export function createMapView(element, selector, reportError, capture = false, {
   let resolvedComparisonOffsets = [];
   const comparisonHits = new Map(), visibleComparisons = new Map(), primarySamples = new Map();
   const hoverTooltip = capture ? null : L.tooltip({ direction: 'top', offset: [0, -6], className: 'survey-point-tooltip' });
-  let tooltipSample;
+  let tooltipSample, tooltipKpi;
   let hoveredComparison;
   let hasOffscreenComparison = false;
   function measureComparisonLayout() {
@@ -376,20 +376,27 @@ export function createMapView(element, selector, reportError, capture = false, {
     comparisonOutline.hidden = !hit;
     drawHoverLinks();
   }
-  function showHoverTooltip(sample, anchor) {
+  function showHoverTooltip(sample, anchor, hoveredKpi) {
     if (!hoverTooltip) return;
-    if (sample !== tooltipSample) {
+    if (sample !== tooltipSample || hoveredKpi !== tooltipKpi) {
       const content = document.createElement('div');
-      const append = (name, value) => {
+      const append = (key, name, value) => {
         const line = document.createElement('div');
-        line.textContent = `${name}: ${value}`;
+        if (key === hoveredKpi && visibleComparisons.size) {
+          const label = document.createElement('strong');
+          label.textContent = `${name}:`;
+          line.append(label, ` ${value}`);
+        } else {
+          line.textContent = `${name}: ${value}`;
+        }
         content.append(line);
       };
       const primary = primarySamples.get(sample);
-      if (primary) append(metricName(primary.KPI), sampleValue(primary));
-      for (const { name, value } of visibleComparisons.get(sample) || []) append(name, value);
+      if (primary) append(primary.KPI, metricName(primary.KPI), sampleValue(primary));
+      for (const { key, name, value } of visibleComparisons.get(sample) || []) append(key, name, value);
       hoverTooltip.setContent(content);
       tooltipSample = sample;
+      tooltipKpi = hoveredKpi;
     }
     hoverTooltip.setLatLng(anchor);
     if (!map.hasLayer(hoverTooltip)) hoverTooltip.addTo(map);
@@ -433,7 +440,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     comparisonHits.clear();
     visibleComparisons.clear();
     tooltipSample = undefined;
-    for (const [index, { name, points, sites }] of comparisonLayers.entries()) {
+    for (const [index, { key, name, points, sites }] of comparisonLayers.entries()) {
       const [dx, dy] = resolvedComparisonOffsets[index];
       let visible = false;
       for (const { coords, color, sample, value, siteLinks } of points) {
@@ -450,7 +457,7 @@ export function createMapView(element, selector, reportError, capture = false, {
         ctx.beginPath();
         ctx.arc(x, y, sampleRadius, 0, 2 * Math.PI);
         ctx.fill();
-        const hit = { x, y, sample, name, value, siteLinks, sites };
+        const hit = { x, y, sample, key, name, value, siteLinks, sites };
         const cell = `${Math.floor(x / comparisonHitSize)}:${Math.floor(y / comparisonHitSize)}`;
         if (!comparisonHits.has(cell)) comparisonHits.set(cell, []);
         comparisonHits.get(cell).push(hit);
@@ -506,14 +513,14 @@ export function createMapView(element, selector, reportError, capture = false, {
         if (hit) {
           const anchor = map.containerPointToLatLng([hit.x, hit.y]);
           setHoveredComparison(hit, anchor);
-          showHoverTooltip(hit.sample, anchor);
+          showHoverTooltip(hit.sample, anchor, hit.key);
           return;
         }
         setHoveredComparison();
         if (hovered) {
           const anchor = L.GeoJSON.coordsToLatLng(hovered.geometry.coordinates);
           if (map.latLngToContainerPoint(anchor).distanceTo(containerPoint) <= sampleRadius + sampleOutlineWeight / 2) {
-            showHoverTooltip(sampleIdentity(hovered.properties), anchor);
+            showHoverTooltip(sampleIdentity(hovered.properties), anchor, hovered.properties.KPI);
             return;
           }
         }
