@@ -327,6 +327,7 @@ export function createMapView(element, selector, reportError, capture = false, {
   const comparisonHits = new Map(), visibleComparisons = new Map(), primarySamples = new Map();
   const hoverTooltip = capture ? null : L.tooltip({ direction: 'top', offset: [0, -6], className: 'survey-point-tooltip' });
   let tooltipSample;
+  let hoveredComparison;
   let hasOffscreenComparison = false;
   function measureComparisonLayout() {
     if (!comparisonLayers.length) return;
@@ -358,6 +359,12 @@ export function createMapView(element, selector, reportError, capture = false, {
   function closeHoverTooltip() {
     hoverTooltip?.remove();
     tooltipSample = undefined;
+    setHoveredComparison();
+  }
+  function setHoveredComparison(hit, anchor) {
+    if (hoveredComparison?.hit === hit) return;
+    hoveredComparison = hit ? { hit, anchor } : undefined;
+    drawHoverLinks();
   }
   function showHoverTooltip(sample, anchor) {
     if (!hoverTooltip) return;
@@ -416,10 +423,10 @@ export function createMapView(element, selector, reportError, capture = false, {
     comparisonHits.clear();
     visibleComparisons.clear();
     tooltipSample = undefined;
-    for (const [index, { name, points }] of comparisonLayers.entries()) {
+    for (const [index, { name, points, sites }] of comparisonLayers.entries()) {
       const [dx, dy] = resolvedComparisonOffsets[index];
       let visible = false;
-      for (const { coords, color, sample, value } of points) {
+      for (const { coords, color, sample, value, siteLinks } of points) {
         if (comparisonFilter && !comparisonFilter.has(sample)) continue;
         const point = map.latLngToContainerPoint(L.GeoJSON.coordsToLatLng(coords));
         const x = point.x + dx, y = point.y + dy;
@@ -433,7 +440,7 @@ export function createMapView(element, selector, reportError, capture = false, {
         ctx.beginPath();
         ctx.arc(x, y, sampleRadius, 0, 2 * Math.PI);
         ctx.fill();
-        const hit = { x, y, sample, name, value };
+        const hit = { x, y, sample, name, value, siteLinks, sites };
         const cell = `${Math.floor(x / comparisonHitSize)}:${Math.floor(y / comparisonHitSize)}`;
         if (!comparisonHits.has(cell)) comparisonHits.set(cell, []);
         comparisonHits.get(cell).push(hit);
@@ -485,11 +492,14 @@ export function createMapView(element, selector, reportError, capture = false, {
     map.on('movestart zoomstart rotate resize', closeHoverTooltip);
     map.on('mousemove', ({ containerPoint, originalEvent }) => {
       if (!originalEvent.buttons && !originalEvent.target.closest('.leaflet-control, .leaflet-popup, .path-marker')) {
-        const hit = comparisonHits.size && comparisonAt(containerPoint);
+        const hit = comparisonHits.size ? comparisonAt(containerPoint) : undefined;
         if (hit) {
-          showHoverTooltip(hit.sample, map.containerPointToLatLng([hit.x, hit.y]));
+          const anchor = map.containerPointToLatLng([hit.x, hit.y]);
+          setHoveredComparison(hit, anchor);
+          showHoverTooltip(hit.sample, anchor);
           return;
         }
+        setHoveredComparison();
         if (hovered) {
           const anchor = L.GeoJSON.coordsToLatLng(hovered.geometry.coordinates);
           if (map.latLngToContainerPoint(anchor).distanceTo(containerPoint) <= sampleRadius + sampleOutlineWeight / 2) {
@@ -751,13 +761,12 @@ export function createMapView(element, selector, reportError, capture = false, {
       onRotate?.(bearing);
     }, 250);
   });
-  function drawSampleLinks(feature, group, renderer) {
+  function drawSiteLinks(siteLinks, from, group, renderer, siteFor) {
     group.clearLayers();
-    if (!showActix || !feature?.siteLinks) return;
-    const from = L.GeoJSON.coordsToLatLng(feature.geometry.coordinates);
+    if (!showActix || !siteLinks?.length) return;
     const destinations = new Map();
-    for (const { siteId, exact } of feature.siteLinks) {
-      const site = sitesById.get(siteId);
+    for (const { siteId, exact } of siteLinks) {
+      const site = siteFor(siteId);
       if (!site) continue;
       const { geometry: { coordinates }, angles } = site;
       const azimuth = angles && angles.beamwidth < 360 ? angles.azimuth : null;
@@ -774,7 +783,18 @@ export function createMapView(element, selector, reportError, capture = false, {
       group.addLayer(L.polyline(ends, { ...options, className: 'actix-site-link', color: '#1A2E61', weight: 3 }));
     }
   }
-  const drawHoverLinks = () => drawSampleLinks(showHoverLinks && hovered !== selected ? hovered : undefined, hoverLines, hoverRenderer);
+  function drawSampleLinks(feature, group, renderer) {
+    const anchor = feature && L.GeoJSON.coordsToLatLng(feature.geometry.coordinates);
+    drawSiteLinks(feature?.siteLinks, anchor, group, renderer, id => sitesById.get(id));
+  }
+  function drawHoverLinks() {
+    if (showHoverLinks && hoveredComparison) {
+      const { hit, anchor } = hoveredComparison;
+      drawSiteLinks(hit.siteLinks, anchor, hoverLines, hoverRenderer, id => hit.sites[id]);
+    } else {
+      drawSampleLinks(showHoverLinks && hovered !== selected ? hovered : undefined, hoverLines, hoverRenderer);
+    }
+  }
   function drawLinks() {
     drawSampleLinks(selected, lines, lineRenderer);
     drawHoverLinks();
@@ -818,7 +838,7 @@ export function createMapView(element, selector, reportError, capture = false, {
   });
   function clearHover() {
     hovered = undefined;
-    hoverLines.clearLayers();
+    drawHoverLinks();
   }
   function clearLayers() {
     clearHover();

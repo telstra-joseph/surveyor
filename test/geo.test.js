@@ -493,6 +493,10 @@ test('maps same-row GPS and exports identity-based matches', async () => {
   assert.deepEqual(map.samples.features.map(({ siteLinks }) => siteLinks?.map(({ siteId, exact }) => [
     map.sites.features.find(site => site.id === siteId).geometry.coordinates, exact,
   ])), [[[[153, -35], true]], [[[153, -35], true]], undefined]);
+  const comparison = mapComparison({ workbooks: [{ survey, tag: 'S1', color: '#000000' }],
+    items: [{ tag: 'S1', name: 'S1', color: '#000000' }], key: 'LTE_UE_RSRP', snapshots: [parseActix(lte, 'actix 2026-10-13.csv')] });
+  assert.deepEqual(comparison.points.map(({ siteLinks }) => siteLinks?.map(({ siteId, exact }) =>
+    [comparison.sites[siteId].geometry.coordinates, exact])), [[[[153, -35], true]], [[[153, -35], true]], undefined]);
   assert.deepEqual(map.sectors, []);
   const kml = makeKml(map, 'LTE <survey>');
   assert.match(kml, /LTE &lt;survey&gt;|sample &lt;survey&gt;/);

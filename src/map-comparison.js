@@ -46,8 +46,9 @@ export function mapComparison({ key, workbooks, items, snapshots }) {
     key, name: metricName(key),
     entries: key === callDropKey ? entries : mapLegendFilter(map, entries).entries.map(entry => mapLegendExportEntry(entry, showCounts)),
     count: map.samples.features.length,
-    points: previewSamples(map.samples.features).map(({ geometry, properties }) => ({
-      coords: geometry.coordinates, color: properties.COLOR, sample: sampleIdentity(properties), value: sampleValue(properties),
+    sites: map.sites.features,
+    points: previewSamples(map.samples.features).map(({ geometry, properties, siteLinks }) => ({
+      coords: geometry.coordinates, color: properties.COLOR, sample: sampleIdentity(properties), value: sampleValue(properties), siteLinks,
     })),
   };
 }

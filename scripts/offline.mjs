@@ -24,10 +24,11 @@ self.addEventListener('activate', event => {
 });
 const urls = new Set(assets.map(asset => new URL(asset, self.registration.scope).href));
 const index = new URL('./index.html', self.registration.scope).href;
+const favicon = new URL('./favicon.ico', self.registration.scope).href;
 self.addEventListener('fetch', event => {
   const { request } = event;
   if (request.method !== 'GET') return;
-  const url = request.mode === 'navigate' ? index : request.url;
+  const url = request.mode === 'navigate' ? index : request.url.split('?')[0] === favicon ? favicon : request.url;
   if (!urls.has(url)) return;
   // The allowlist contains static files, regardless of the request's Origin header.
   event.respondWith(caches.open(cacheName).then(async cache =>
