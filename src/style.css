@@ -188,7 +188,7 @@ button.danger-action:enabled:not([aria-disabled="true"]):hover { background: #b4
 #report-progress-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5rem; margin-block-start: .4rem; }
 #report-progress { inline-size: 100%; block-size: .375rem; accent-color: var(--accent-ink); }
 :is(#report-stop, #workspace-close) { display: grid; place-items: center; }
-#workspace-close { inline-size: var(--button-size); block-size: var(--button-size); padding: 0; border-radius: 0; }
+#workspace-close { inline-size: var(--button-size); block-size: var(--button-size); padding: 0; }
 button.quiet { color: white; background: transparent; border-color: white; }
 #workspace:enabled:hover { background: var(--telstra-cream); border-color: var(--telstra-cream); color: var(--navy); }
 button.theme-switch { display: grid; place-items: center; inline-size: var(--button-size); block-size: var(--button-size); padding: 0; border-color: transparent; background: transparent; color: white; }
