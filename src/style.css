@@ -178,6 +178,9 @@ button, input::file-selector-button,
   input:dir(rtl)::file-selector-button { background-position: right .625rem center; }
 }
 button.primary { background: var(--blue); border-color: var(--blue); color: white; }
+button.primary:enabled:not(.powerpoint-action):hover {
+  background-color: color-mix(in srgb, var(--blue), var(--telstra-deep) 20%);
+}
 :is(.powerpoint-action, #workspace) { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; }
 :is(.powerpoint-action, #workspace) > svg { flex: none; }
 .powerpoint-action:enabled:hover { background: var(--telstra-coral); border-color: var(--telstra-coral); color: var(--telstra-deep); }
@@ -189,11 +192,15 @@ button.danger-action:enabled:not([aria-disabled="true"]):hover { background: #b4
 :is(#report-stop, #workspace-close) { display: grid; place-items: center; }
 #workspace-close { inline-size: var(--button-size); block-size: var(--button-size); padding: 0; }
 button.quiet { color: white; background: transparent; border-color: white; }
-#workspace:enabled:hover { background: var(--telstra-cream); border-color: var(--telstra-cream); color: var(--navy); }
+button.quiet:enabled:hover { background: var(--telstra-cream); border-color: var(--telstra-cream); color: var(--navy); }
 button.theme-switch { display: grid; place-items: center; inline-size: var(--button-size); block-size: var(--button-size); padding: 0; border-color: transparent; background: transparent; color: white; }
 .theme-switch > svg { width: 1.75rem; height: auto; }
 @media (hover: hover) {
-  button.theme-switch:hover { color: color-mix(in srgb, var(--telstra-coral), var(--telstra-cream)); }
+  button.theme-switch:enabled:hover {
+    color: color-mix(in srgb, var(--telstra-coral), var(--telstra-cream));
+    background-color: rgb(255 255 255 / .12);
+    border-color: currentColor;
+  }
 }
 .theme-sky { overflow: hidden; }
 .theme-horizon { opacity: 0; }
@@ -204,15 +211,14 @@ button.theme-switch { display: grid; place-items: center; inline-size: var(--but
   .theme-switch :is(.theme-sun, .theme-moon) { transition: none; }
   .theme-horizon { display: none; }
 }
-button:not(:disabled):not([aria-disabled="true"]):hover,
-#survey-map :is(.leaflet-control-zoom > a:not(.leaflet-disabled), .map-rotate-compass):hover { box-shadow: inset 0 0 0 1px currentColor; }
+:where(button:enabled:not([aria-disabled="true"], [aria-pressed="true"])):hover,
 input[type="file"]:enabled::file-selector-button:hover,
-#map-panel button:enabled:hover,
+#map-panel button.primary:enabled:hover,
 #survey-map :is(.leaflet-control-zoom > a:not(.leaflet-disabled), .map-rotate-button:enabled, .map-rotate-compass):hover {
   background-color: var(--cream);
+  border-color: var(--accent-ink);
   color: var(--accent-ink);
 }
-button.theme-switch:not(:disabled):not([aria-disabled="true"]):hover { box-shadow: inset 0 0 0 2px currentColor; }
 @media (prefers-reduced-motion: no-preference) {
   :is(button, select, input:not([type="range"])), input::file-selector-button,
   #survey-map :is(.leaflet-control-zoom > a, .map-rotate-compass) {
@@ -433,10 +439,14 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
   padding: .08rem .3rem;
 }
 .site-toggles input[type="checkbox"] { accent-color: var(--accent-ink); }
-.map-sliders > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: .6rem; }
+.map-sliders > div, .plan-sliders { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: .6rem; }
 .map-sliders label { margin: 0; }
 .map-sliders span { color: var(--muted); font-variant-numeric: tabular-nums; }
 .map-sliders input[type="range"] { grid-column: 1 / -1; width: 100%; min-height: 2.75rem; padding: 0; accent-color: var(--accent-ink); }
+.plan-sliders { grid-template-columns: minmax(0, 1fr) auto auto; }
+.plan-sliders input[type="range"], .plan-sliders .checkbox-label { grid-row: 2; align-self: center; }
+.plan-sliders input[type="range"] { grid-column: 1 / 3; margin: 0; }
+.plan-sliders .checkbox-label { grid-column: 3; }
 #map-panel:not([hidden]) + .comparison { margin-block-start: 1.75rem; }
 .checkbox-label { display: flex; align-items: center; gap: .55rem; margin: 0; min-height: 2.75rem; }
 .checkbox-label input { width: 1.15rem; min-height: 1.15rem; flex-shrink: 0; }
