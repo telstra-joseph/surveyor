@@ -81,16 +81,6 @@
             <summary>Imported workbooks</summary>
             <p id="workbook-order-hint" hidden>Hold the left mouse button and drag across workbook rows, or use their checkboxes. Drag a selected handle or use its Up and Down arrow keys to move the group.</p>
             <ul id="source-list" class="sortable-list"></ul>
-            <details>
-              <summary>Outdoor marker file</summary>
-              <p class="hint">Attach a longitude/latitude .mrk file to a workbook without a floor plan.</p>
-              <div class="filters">
-                <div><label for="marker-workbook">Workbook</label><select id="marker-workbook"></select></div>
-                <div><label for="marker-file">Marker file</label><input id="marker-file" type="file" accept=".mrk"></div>
-              </div>
-              <p id="marker-file-status" role="status"></p>
-              <button type="button" class="danger-action" id="remove-marker-file" hidden>Remove marker file</button>
-            </details>
           </details>
           <details class="actix-imports" open>
             <summary>Actix cell files</summary>
@@ -144,9 +134,9 @@
             <details id="map-options" open>
               <summary>Map settings</summary>
             <fieldset class="map-settings" id="site-controls" hidden>
-              <legend id="site-controls-title">Sites</legend>
+              <legend id="site-controls-title">Sites: <strong id="site-controls-dates"></strong></legend>
               <div class="filters site-toggles">
-                <label class="checkbox-label"><input type="checkbox" id="show-sites" checked> Show Actix sites and sectors</label>
+                <label class="checkbox-label"><input type="checkbox" id="show-sites" checked> Show sites</label>
                 <label class="checkbox-label"><input type="checkbox" id="show-hover-links" checked> Show cell links on hover</label>
                 <label class="checkbox-label" id="site-pci-colors-field" hidden><input type="checkbox" id="site-pci-colors"> Match cell colours to PCI legend</label>
                 <label class="checkbox-label" id="site-detected-only-field" hidden><input type="checkbox" id="site-detected-only"> Show only detected cells</label>
@@ -257,19 +247,18 @@
             <p id="basemap-status" role="status" hidden></p>
             <button id="retry-basemap" type="button" hidden>Retry basemap</button>
             <details id="sector-key" open hidden>
-              <summary>Actix sector legend</summary>
+              <summary>Cell legend</summary>
               <div id="sector-legend"></div>
             </details>
           </div>
           <div class="comparison">
             <div id="visual" class="chart-scroll" role="region" aria-label="KPI chart" tabindex="0"></div>
             <aside aria-labelledby="legend-title">
-              <h4 id="legend-title">Legend</h4>
+              <h4 id="legend-title" hidden>Legend</h4>
               <label id="map-legend-field" class="checkbox-label" hidden>
                 <input type="checkbox" id="map-legend" aria-controls="legend" checked> Use KPI thresholds
               </label>
               <div id="legend-filter" hidden>
-                <p>Select a legend entry to isolate its points.</p>
                 <p id="legend-endpoints" hidden>For continuous measurements, the legend entries match the exact endpoints only.</p>
                 <button type="button" id="legend-show-all" aria-controls="survey-map" aria-pressed="true">Show all points</button>
                 <span id="legend-filter-status" role="status"></span>

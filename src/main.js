@@ -12,7 +12,7 @@ import { captureReportMaps } from './report-maps.js';
 import { reportOptions } from './report-options.js';
 import { sortableList } from './sortable-list.js';
 import { mapWorkbook, validCoordinates } from './geo.js';
-import { affineTransform, georeferencePlan, outdoorMarkers, positionSurvey } from './indoor.js';
+import { affineTransform, georeferencePlan, positionSurvey } from './indoor.js';
 import { sampleIdentity } from './map-comparison.js';
 
 const $ = id => document.getElementById(id);
@@ -147,17 +147,23 @@ const list = (element, items) => {
   element.replaceChildren(fragment);
 };
 
+function setLegendTitle(title) {
+  const heading = $('legend-title');
+  heading.textContent = title.replace(/ legend$/i, '');
+  heading.hidden = title === 'Legend' || title === 'KPI thresholds';
+}
+
 function renderLegend(title, entries, filter, showCounts = false) {
+  const canFilter = Boolean(filter && entries.length > 1);
   const cellLabels = entry => (entry.cells || []).map(({ name, exact }) => exact ? name : `${name} (candidate)`);
   active.legend = { title, entries: filter ? entries.map(entry => mapLegendExportEntry(entry, showCounts)) : entries };
-  $('legend-title').textContent = title;
-  $('legend-title').hidden = title === 'KPI thresholds';
-  $('legend-filter').hidden = !filter || !entries.length;
-  $('legend-endpoints').hidden = !filter || (active.map?.extent?.[0] === active.map?.extent?.[1]) || !active.map?.valueLegend.length;
+  setLegendTitle(title);
+  $('legend-filter').hidden = !canFilter;
+  $('legend-endpoints').hidden = !canFilter || (active.map?.extent?.[0] === active.map?.extent?.[1]) || !active.map?.valueLegend.length;
   $('legend-show-all').setAttribute('aria-pressed', 'true');
   $('legend-filter-status').textContent = '';
   const legendList = $('legend');
-  legendList.classList.toggle('legend-grid', Boolean(filter));
+  legendList.classList.toggle('legend-grid', canFilter);
   legendList.classList.toggle('sinr-legend', Boolean(filter && showCounts));
   legendList.classList.toggle('threshold-legend', Boolean(filter && active.map?.thresholdLegend.length));
   const longest = entries.reduce((max, entry) => (entry.cells || []).reduce(
@@ -167,13 +173,8 @@ function renderLegend(title, entries, filter, showCounts = false) {
   if (!filter) return;
   [...legendList.children].forEach((item, index) => {
     const entry = entries[index];
-    const button = document.createElement('button');
     const label = document.createElement('span');
     const percentage = document.createElement('span');
-    button.type = 'button';
-    button.disabled = !entry.count;
-    button.setAttribute('aria-controls', 'survey-map');
-    button.setAttribute('aria-pressed', 'false');
     percentage.className = 'legend-share';
     percentage.textContent = entry.share;
     label.className = 'legend-label';
@@ -185,11 +186,21 @@ function renderLegend(title, entries, filter, showCounts = false) {
       cells.textContent = ` — ${names.join(', ')}`;
       label.append(cells);
     }
-    button.append(item.firstElementChild, label, percentage);
+    const parts = [item.firstElementChild, label, percentage];
+    if (!canFilter) {
+      item.replaceChildren(...parts);
+      return;
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.disabled = !entry.count;
+    button.setAttribute('aria-controls', 'survey-map');
+    button.setAttribute('aria-pressed', 'false');
+    button.append(...parts);
     button.addEventListener('click', () => applyLegendFilter(entry, button));
     item.replaceChildren(button);
   });
-  if (active.map?.pciRat && entries.some(entry => entry.cells?.length)) {
+  if (canFilter && active.map?.pciRat && entries.some(entry => entry.cells?.length)) {
     legendList.classList.add('measure-pci-legend');
     const width = [...legendList.querySelectorAll('button')].reduce(
       (max, button) => Math.max(max, button.getBoundingClientRect().width), 0);
@@ -273,7 +284,6 @@ function controls() {
   $('clear').disabled = importing || reporting || !surveys.length;
   $('clear').hidden = !surveys.length;
   for (const control of $('source-list').querySelectorAll('button, select')) control.disabled = importing || reporting;
-  updateMarkerUpload();
   if ((importing || reporting) && editingMarkers) stopMarkerEditing();
   $('edit-markers').disabled = importing || reporting || editingMarkers;
 }
@@ -612,8 +622,7 @@ function clearComparisons() {
   comparisonRequest = undefined;
   if (active?.comparisons) {
     delete active.comparisons;
-    $('legend-title').textContent = active.legend.title;
-    $('legend-title').hidden = active.legend.title === 'KPI thresholds';
+    setLegendTitle(active.legend.title);
   }
   mapView?.setComparisons([]);
   updateComparisonControls();
@@ -910,57 +919,6 @@ $('save-marker-edits').addEventListener('click', () => {
   }
   $('edit-markers').focus();
   $('marker-status').textContent = changed ? 'Edits saved.' : 'No edits to save.';
-});
-
-let markerWorkbook;
-let readingMarkers = false;
-function updateMarkerUpload() {
-  const targets = surveys.filter(survey => !planFor(survey));
-  if (!targets.includes(markerWorkbook)) markerWorkbook = targets[0];
-  const select = $('marker-workbook');
-  select.replaceChildren(...targets.map(survey => new Option(`S${surveys.indexOf(survey) + 1} ${survey.filename}`)));
-  select.selectedIndex = targets.indexOf(markerWorkbook);
-  const blocked = restoring || importing || reporting || readingMarkers;
-  select.disabled = blocked || !targets.length;
-  $('marker-file').disabled = blocked || !markerWorkbook;
-  $('remove-marker-file').disabled = blocked;
-  $('remove-marker-file').hidden = !markerWorkbook?.outdoorPath;
-  $('marker-file-status').textContent = !markerWorkbook ? 'No workbook without a floor plan is available.'
-    : markerWorkbook.outdoorPath ? `Attached: ${markerWorkbook.outdoorPath.filename}` : '';
-}
-
-$('marker-workbook').addEventListener('change', event => {
-  markerWorkbook = surveys.filter(survey => !planFor(survey))[event.target.selectedIndex];
-  updateMarkerUpload();
-});
-$('marker-file').addEventListener('change', async event => {
-  const [file] = event.target.files;
-  event.target.value = '';
-  if (!file || !markerWorkbook) return;
-  const survey = markerWorkbook;
-  readingMarkers = true;
-  updateMarkerUpload();
-  let error;
-  try {
-    if (!/\.mrk$/i.test(file.name)) throw new Error('Select a .mrk marker file.');
-    const markers = outdoorMarkers(await file.text());
-    if (!surveys.includes(survey) || planFor(survey)) throw new Error('The workbook is no longer available for an outdoor marker path.');
-    survey.outdoorPath = { filename: file.name, markers };
-    renderSurvey(true, false);
-    persistIfKept();
-  } catch (cause) {
-    error = cause.message;
-  } finally {
-    readingMarkers = false;
-    updateMarkerUpload();
-    if (error) $('marker-file-status').textContent = error;
-  }
-});
-$('remove-marker-file').addEventListener('click', () => {
-  delete markerWorkbook.outdoorPath;
-  renderSurvey(false, false);
-  persistIfKept();
-  $('marker-file').focus();
 });
 
 function renderGroups(preserveSelection = false, preferredGroup = 0) {
@@ -1284,7 +1242,7 @@ async function exportImage(kind) {
         : legend(active.title, active.items));
       const legends = [key,
         ...comparisons.map(({ name, entries }, index) => asImage(legendImage(`${index + 1} · ${name}`, entries, true))),
-        ...sectorLegend().map(({ rat, entries }) => asImage(legendImage(`Actix sector legend — ${rat}`, entries)))];
+        ...sectorLegend().map(({ rat, entries }) => asImage(legendImage(`Cell legend — ${rat}`, entries)))];
       svg = kind === 'both' ? stackImages(`${active.title} — plot and legend`, currentPlotImage(), ...legends)
         : legends.length > 1 ? stackImages(`${active.title} — legends`, ...legends) : key.svg;
     }
@@ -1393,7 +1351,7 @@ const siteStyle = () => ({ size: $('site-size').valueAsNumber, transparency: $('
 function updateSiteControls() {
   const days = active?.map?.snapshotDays;
   $('site-controls').hidden = !days?.length;
-  if (days?.length) $('site-controls-title').textContent = `Sites: ${days.join(', ')}`;
+  if (days?.length) $('site-controls-dates').textContent = days.join(', ');
   $('site-pci-colors-field').hidden = !active?.map?.pciRat;
   $('site-detected-only-field').hidden = !active?.map?.pciRat;
   for (const id of ['show-hover-links', 'site-pci-colors', 'site-detected-only', ...siteSliders]) $(id).disabled = !$('show-sites').checked;

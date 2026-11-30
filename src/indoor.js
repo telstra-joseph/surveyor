@@ -51,15 +51,6 @@ export function parseMrk(text) {
   };
 }
 
-export function outdoorMarkers(text) {
-  const { system, markers } = parseMrk(text);
-  if (!markers.length) throw new Error('The MRK file contains no usable markers.');
-  if (system === 'metric' || !markers.every(point => validCoordinates(...point))) {
-    throw new Error('Outdoor MRK markers must use longitude and latitude. Import local coordinates with a floor plan instead.');
-  }
-  return markers;
-}
-
 function solve3(m, v) {
   const det = a => a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
     + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);

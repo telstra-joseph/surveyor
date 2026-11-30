@@ -248,14 +248,14 @@ button:disabled, button[aria-disabled="true"],
 #legend.legend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--legend-box-width)), 1fr)); gap: .45rem; }
 #legend.legend-grid li { display: grid; min-width: 0; margin: 0; align-items: stretch; }
 #legend button { display: flex; align-items: baseline; gap: .4rem; width: 100%; padding-inline: .55rem; text-align: start; }
-#legend.legend-grid:not(.measure-pci-legend) > li:only-child > button { width: fit-content; justify-self: start; }
 #legend.measure-pci-legend button { width: max-content; max-width: none; white-space: nowrap; }
-#legend button .legend-label { min-width: 0; }
-#legend button .legend-cells { font-weight: 400; }
+#legend .legend-label { min-width: 0; }
+#legend .legend-cells { font-weight: 400; }
 #legend button .swatch { align-self: start; margin-block-start: .3em; }
 #legend.threshold-legend button { align-items: center; }
 #legend.threshold-legend button .swatch { align-self: auto; margin-block-start: 0; }
-#legend button .legend-share { margin-inline-start: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#legend .legend-share { white-space: nowrap; font-variant-numeric: tabular-nums; }
+#legend button .legend-share { margin-inline-start: auto; }
 #legend button[aria-pressed="true"] { background: var(--accent-ink); color: var(--surface); }
 .swatch { display: inline-block; flex: 0 0 .75rem; height: .75rem; border: 1px solid var(--ink); }
 .sinr-legend .swatch { border-radius: 50%; }
@@ -371,7 +371,7 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
 #marker-editor { margin-block-start: .6rem; }
 #replace-plan, #replacement-georeference { margin-block-start: .75rem; }
 #replacement-alignment .actions > label { flex: 0 1 7rem; }
-#marker-status:empty, #marker-file-status:empty { margin: 0; }
+#marker-status:empty { margin: 0; }
 #survey-map :is(.leaflet-popup-content-wrapper, .leaflet-popup-tip, .leaflet-control-attribution) { background: var(--surface); color: var(--ink); }
 #survey-map .survey-point-tooltip {
   max-width: min(20rem, 70vw);
@@ -402,7 +402,7 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
 @media (prefers-reduced-motion: reduce) { .map-rotate-needle { transition: none; } }
 .map-settings { min-width: 0; margin: .75rem 0 1rem; padding: .75rem 1rem 1rem; border: 1px solid var(--line); border-radius: .5rem; }
 .map-settings legend { font-weight: 700; padding: 0 .35rem; }
-.map-settings #plan-controls-title { font-weight: 400; }
+.map-settings :is(#plan-controls-title, #site-controls-title) { font-weight: 400; }
 .map-settings > .filters { margin-top: 0; }
 .map-settings > .filters + .filters { margin-top: .6rem; }
 .plan-orientation { margin-top: .75rem; }
