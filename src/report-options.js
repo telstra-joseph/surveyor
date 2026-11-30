@@ -161,21 +161,31 @@ export function reportOptions(openButton, getSurveys, onExport) {
     </div>${step === 0
       ? `<div class="report-choices" role="group" aria-label="Workbooks">${surveys.map((_, i) =>
         checkbox(i, surveys[i].filename, selected.has(i), `S${i + 1}`)).join('')}</div>`
-      : `<ol class="report-order report-kpi-order sortable-list" aria-label="KPIs">${keys.map(key => `<li>
-          <button type="button" data-sort-handle aria-label="Reorder ${escapeMarkup(reportMetricName(key))}"
-            aria-keyshortcuts="ArrowUp ArrowDown"><span aria-hidden="true">&#8942;&#8942;</span></button>
-          ${checkbox(key, reportMetricName(key), !excludedKeys.has(key))}
-        </li>`).join('')}</ol>`}`;
+      : `<p id="report-kpi-order-hint">Hold the left mouse button and drag across KPI rows, or use their Move checkboxes. Drag a selected handle or use its Up and Down arrow keys to move the group. The checkboxes next to KPI names still control what goes into the report.</p>
+        <ol class="report-order report-kpi-order sortable-list" aria-label="KPIs" aria-describedby="report-kpi-order-hint">${keys.map(key => {
+          const name = reportMetricName(key);
+          return `<li>
+            <button type="button" data-sort-handle aria-label="Reorder ${escapeMarkup(name)}"
+              aria-keyshortcuts="ArrowUp ArrowDown"><span aria-hidden="true">&#8942;&#8942;</span></button>
+            ${checkbox(key, name, !excludedKeys.has(key))}
+            <label class="checkbox-label kpi-move-choice">
+              <input type="checkbox" data-sort-select aria-label="Select ${escapeMarkup(name)} to move">Move
+            </label>
+          </li>`;
+        }).join('')}</ol>`}`;
     if (step === 1 && kpiStorageError) error.textContent = kpiStorageError;
   }
 
-  const kpiKey = row => row.querySelector('input').value;
-  const kpiSort = sortableList(content, (row, rows) => {
+  const kpiKey = row => row.querySelector('input:not([data-sort-select])').value;
+  const kpiSort = sortableList(content, (row, rows, group) => {
     const keys = new Set(rows.map(kpiKey));
     const ordered = rows.map(kpiKey).values();
     kpiOrder = kpiOrder.map(key => keys.has(key) ? ordered.next().value : key);
     content.querySelector('[data-save-kpi-order]').textContent = 'Save order as default';
-    status.textContent = `${reportMetricName(kpiKey(row))} moved to position ${rows.indexOf(row) + 1} of ${rows.length}.`;
+    const position = rows.indexOf(group[0]) + 1;
+    status.textContent = group.length > 1
+      ? `Moved ${group.length} KPIs to positions ${position}–${position + group.length - 1} of ${rows.length}.`
+      : `${reportMetricName(kpiKey(row))} moved to position ${position} of ${rows.length}.`;
   }, { blocked: () => Boolean(animations) });
 
   function render() {
@@ -226,7 +236,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
 
   function captureStep(validate) {
     if (step < 2) {
-      const values = [...content.querySelectorAll('input:checked')].map(input => input.value);
+      const values = [...content.querySelectorAll('input:checked:not([data-sort-select])')].map(input => input.value);
       if (step === 0) {
         const ids = values.map(Number);
         selected = new Set(ids);
@@ -348,7 +358,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
   content.addEventListener('click', ({ target }) => {
     const moveButton = target.closest('button[data-move]:enabled');
     if (target.matches('[data-select]')) {
-      for (const box of content.querySelectorAll('input')) box.checked = target.dataset.select === 'all';
+      for (const box of content.querySelectorAll('input:not([data-sort-select])')) box.checked = target.dataset.select === 'all';
       error.textContent = '';
     } else if (target.matches('[data-save-kpi-order]')) {
       const saved = [...new Set([...availableKeys(), ...savedKpiOrder])];

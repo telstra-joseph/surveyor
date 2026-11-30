@@ -4,6 +4,8 @@ import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { binsPerPage, callDropKey, chart, datasets, groupDatasets, legend, samplePoints, sourceTable, toSvg } from '../src/charts.js';
 import { makeReport } from '../src/report.js';
+import { reportPointLegend } from '../src/report-labels.js';
+import { mapFeatures } from '../src/geo.js';
 import { mapImage, stackImages } from '../src/image-export.js';
 import { parseWorkbook } from '../src/survey.js';
 import { orderWorkbookBatch, workerRequest } from '../src/workers.js';
@@ -340,31 +342,54 @@ test('PowerPoint centres a tightly cropped floor plan in the map area without on
   assert.ok(Math.abs((top + height) / inches - 6.84) < .001);
 });
 
-test('PowerPoint map legends show matched PCI names and Actix carrier bands', async () => {
+test('PowerPoint categorical map legends show point totals alongside Actix names and bands', async () => {
   const entry = (value, cells, channelBands) => ({ value, label: String(value), color: '#0D54FF', cells, channelBands });
   const cases = [
-    ['Technology_Mode', [entry('LTE')], ['Legend', 'LTE']],
-    ['LTE_UE_PCI', [entry(172, [{ name: 'SITEBM4', exact: true }]), entry(173)], ['Legend', '172 — SITEBM4', '173']],
-    ['NR_UE_PCI_0', [entry(85, [{ name: 'SITEVM1', exact: false }])], ['Legend', '85 — SITEVM1 (candidate)']],
+    ['Technology_Mode', [entry('LTE')], ['Legend', 'LTE (1) 100%']],
+    ['LTE_UE_PCI', [entry(172, [{ name: 'SITEBM4', exact: true }]), entry(173)], ['Legend', '172 (1) 50% — SITEBM4', '173 (1) 50%']],
+    ['NR_UE_PCI_0', [entry(85, [{ name: 'SITEVM1', exact: false }])], ['Legend', '85 (1) 100% — SITEVM1 (candidate)']],
     ['LTE_UE_EARFCN_DL', [entry(1725, undefined, ['1800']), entry(2425, undefined, ['850e']), entry(5000)],
-      ['LTE EARFCN', 'Channel number', '1725 — 1800 MHz', '2425 — 850e MHz', '5000']],
+      ['LTE EARFCN', 'Channel number', '1725 (1) 33.3% — 1800 MHz', '2425 (1) 33.3% — 850e MHz', '5000 (1) 33.3%']],
     ['NR_UE_NR_ARFCN_DL_0', [entry(173000, undefined, ['850e']), entry(650000, undefined, ['3700']), entry(2016667)],
-      ['NR-ARFCN', 'Channel number', '173000 — 850e MHz', '650000 — 3700 MHz', '2016667']],
+      ['NR-ARFCN', 'Channel number', '173000 (1) 33.3% — 850e MHz', '650000 (1) 33.3% — 3700 MHz', '2016667 (1) 33.3%']],
   ];
   const deck = await makeReport({
     location: 'Test site', keys: cases.map(([key]) => key), surveys: [{ filename: 'UE1.xlsx', metrics: [] }],
     maps: cases.map(([key, entries]) => ({
       key, workbookIndex: 0, width: 1100, height: 530,
       image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFPsAAAAASUVORK5CYII=',
-      legend: { title: key === 'Technology_Mode' ? 'Technology mode legend' : 'Original heading', entries },
+      legend: reportPointLegend(key, {
+        categoryLegend: entries, thresholdLegend: [], valueLegend: [],
+        samples: { features: entries.map(({ value }) => ({
+          properties: typeof value === 'string' ? { VALUE: null, CATEGORY: value } : { VALUE: value },
+        })) },
+      }),
     })),
   });
   const zip = await JSZip.loadAsync(deck);
   for (const [index, [, , expected]] of cases.entries()) {
     const slide = await zip.file(`ppt/slides/slide${index + 2}.xml`).async('string');
     for (const text of expected) assert.ok(slide.includes(`<a:t>${text}</a:t>`), text);
-    assert.doesNotMatch(slide, /Original heading|Technology mode legend|downlink (?:EARFCN|ARFCN)/);
+    assert.doesNotMatch(slide, /Technology mode legend|downlink (?:EARFCN|ARFCN)/);
   }
+});
+
+test('PowerPoint numeric map legends use all located points for band and endpoint percentages', () => {
+  const item = { tag: 'S1', name: 'UE1', color: '#663399' };
+  const legend = (key, values, legendMode) => reportPointLegend(key, mapFeatures({
+    key, legendMode, snapshots: [],
+    workbooks: [{ ...item, survey: {
+      filename: 'UE1.xlsx', metrics: [{ key, series: values.map((value, row) => [row, value]) }],
+      geography: values.slice(0, -1).map(() => ({ coords: [151, -32], radio: {} })),
+    } }],
+  }), item).entries.map(({ label }) => label);
+  const readings = [-90, -90, -110, -120];
+  assert.deepEqual(legend('LTE_UE_RSRP', readings), [
+    'Good: ≥ -95 dBm (2) 66.7%', 'Moderate: -105 to < -95 dBm (0) 0%',
+    'Basic: -115 to < -105 dBm (1) 33.3%', 'No coverage: < -115 dBm (0) 0%',
+  ]);
+  assert.deepEqual(legend('LTE_UE_RSRP', readings, 'ue'), ['S1 UE1 (3) 100%']);
+  assert.deepEqual(legend('Example_Value', [2, 4, 6, 8]), ['2 (1) 33.3%', '6 (1) 33.3%']);
 });
 
 test('PowerPoint map legends preserve SINR counts, colours and circular swatches', async () => {

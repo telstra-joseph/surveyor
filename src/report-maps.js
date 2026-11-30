@@ -1,11 +1,10 @@
 import { datasets } from './charts.js';
 import { mapImage, svgImage } from './image-export.js';
-import { mapLegendExportEntry, mapLegendFilter, mapPointLegend } from './map-colors.js';
 import { supportsMapThresholds } from './map-thresholds.js';
 import { createMapView } from './map-view.js';
 import { mapSectors } from './sector-style.js';
 import { mapWorkbook, radioFields } from './geo.js';
-import { reportMetricName } from './report-labels.js';
+import { reportMetricName, reportPointLegend } from './report-labels.js';
 
 const dataUrl = blob => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -79,10 +78,7 @@ export async function captureReportMaps({ surveys, plans = [], bearing = 0, keys
       });
       signal.throwIfAborted();
       const capture = mapImage(element, title, mapBasemap !== 'local', { cropToFloorPlan: Boolean(plan) });
-      const legend = mapPointLegend(key, map, [item]);
-      if (legend.showCounts) {
-        legend.entries = mapLegendFilter(map, legend.entries).entries.map(entry => mapLegendExportEntry(entry, true));
-      }
+      const legend = reportPointLegend(key, map, item);
       const image = await dataUrl(await svgImage(capture.svg, 'png'));
       signal.throwIfAborted();
       maps.push({

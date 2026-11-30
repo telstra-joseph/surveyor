@@ -1032,9 +1032,6 @@ const workbookSort = sortableList($('source-list'), (row, rows, group) => {
 }, {
   scroll: document.scrollingElement,
   blocked: () => importing || reporting,
-  groupFor: row => row.querySelector('[data-sort-select]')?.checked
-    ? [...row.parentElement.children].filter(item => item.querySelector('[data-sort-select]')?.checked)
-    : [row],
 });
 
 function renderWorkbookList() {

@@ -1,10 +1,23 @@
 import { isPciKpi, metricName, technologyModeKey } from './charts.js';
+import { mapLegendEntryLabel, mapLegendFilter, mapPointLegend } from './map-colors.js';
 
 const lteKey = 'LTE_UE_EARFCN_DL';
 const nrKey = 'NR_UE_NR_ARFCN_DL_0';
 
 export function reportMetricName(key) {
   return key === lteKey ? 'LTE EARFCN' : key === nrKey ? 'NR-ARFCN' : metricName(key);
+}
+
+export function reportPointLegend(key, map, item) {
+  const { title, entries, showCounts } = mapPointLegend(key, map, [item]);
+  return {
+    title,
+    entries: mapLegendFilter(map, entries).entries.map(entry => ({
+      ...entry,
+      label: `${mapLegendEntryLabel(entry, true)} ${entry.share}`,
+      ...(showCounts ? { shape: 'circle' } : {}),
+    })),
+  };
 }
 
 export function reportMapLegend(key, legend) {
