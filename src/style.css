@@ -395,11 +395,12 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
 .plan-orientation { margin-top: .75rem; }
 .plan-orientation.needs-confirmation { padding: .75rem; border-inline-start: 4px solid var(--accent-ink); background: var(--cream); border-radius: .45rem; }
 .plan-orientation p { margin: 0 0 .6rem; }
-.plan-orientation-inputs { display: grid; grid-template-columns: minmax(6.5rem, 8rem) minmax(10rem, 1fr); gap: .5rem 1rem; align-items: end; }
+.plan-orientation-inputs { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem clamp(.5rem, 2vw, 1rem); align-items: end; }
 .plan-orientation-inputs label { display: block; }
-.plan-orientation-inputs input[type="range"] { width: 100%; min-height: 2.75rem; padding: 0; accent-color: var(--accent-ink); }
+.plan-orientation-inputs input { display: block; margin: 0; }
+#plan-bearing { width: calc(5ch + 2.8rem + 2px); font-variant-numeric: tabular-nums; }
+.plan-orientation-inputs input[type="range"] { width: 100%; min-width: 0; min-height: 2.75rem; padding: 0; accent-color: var(--accent-ink); }
 .plan-orientation-steps { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .6rem; }
-@media (max-width: 34rem) { .plan-orientation-inputs { grid-template-columns: 1fr; } }
 .actix-sector svg, .actix-site-centre svg {
   transform: scale(var(--actix-scale, 1));
   transform-origin: center;

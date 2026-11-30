@@ -4,7 +4,7 @@ import ExcelJS from 'exceljs';
 import { closestSnapshot, mapFeatures, mapWorkbook, parseActix, radioFields } from '../src/geo.js';
 import { makeKml, makeShapefile } from '../src/gis-export.js';
 import { callDropKey, datasets, legendImage, toSvg } from '../src/charts.js';
-import { comparisonOffset, mapComparison, sampleOutlineWeight, sampleRadius } from '../src/map-comparison.js';
+import { comparisonOffset, mapComparison, sampleRadius } from '../src/map-comparison.js';
 import { mapLegendExportEntry, mapLegendFilter, mapPointLegend } from '../src/map-colors.js';
 import { applyMapThresholds } from '../src/map-thresholds.js';
 import { detectedCellOverlay, mapSectors, sectorLegendGroups } from '../src/sector-style.js';
@@ -14,16 +14,27 @@ const lte = `SiteID,Latitude,Longitude,Sector_ID,DL_EARFCN,PCI,ECI,Cell_Name
 far,-35,153,B,1725,8,987,Far LTE
 near,-32.8,151.6,A,1725,8,123,`;
 
-test('default comparison slots run rightward and clear nearby primary markers', () => {
-  const slots = Array.from({ length: 25 }, (_, index) => comparisonOffset(index));
+test('default comparison offsets grow with the survey footprint and keep successive layers to the right', () => {
+  const view = { viewWidth: 450, viewHeight: 300 };
+  const compact = { ...view, width: 40, height: 24 };
+  const larger = { ...view, width: 80, height: 64 };
+  const slots = Array.from({ length: 25 }, (_, index) => comparisonOffset(index, larger));
   const [firstX, firstY] = slots[0];
-  assert.equal(firstX, 0);
-  const nearbyPrimaryTop = -12 - sampleRadius - sampleOutlineWeight / 2;
-  assert.ok(nearbyPrimaryTop - (firstY + sampleRadius) >= 2);
+  const [compactX, compactY] = comparisonOffset(0, compact);
+  assert.ok(firstX > compactX && firstY < compactY);
+  assert.ok(firstX - larger.width >= 2 * sampleRadius);
   for (const [index, [x, y]] of slots.slice(1).entries()) {
     assert.equal(y, firstY);
     assert.ok((x - sampleRadius) - (slots[index][0] + sampleRadius) >= 2);
   }
+});
+
+test('default comparison offsets are bounded on narrow views and separate single-point datasets', () => {
+  const view = { viewWidth: 90, viewHeight: 80 };
+  const [x, y] = comparisonOffset(0, { ...view, width: 900, height: 800 });
+  assert.ok(x <= view.viewWidth / 3 && -y <= view.viewHeight / 4);
+  const single = comparisonOffset(0, { ...view, width: 0, height: 0 });
+  assert.ok(Math.hypot(...single) > 2 * sampleRadius);
 });
 
 test('comparison layers retain workbook row identities, coordinates and displayed values', () => {

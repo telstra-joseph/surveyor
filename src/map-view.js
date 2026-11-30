@@ -2,7 +2,7 @@ import L from './leaflet-global.js';
 import 'leaflet-rotate';
 import 'leaflet/dist/leaflet.css';
 import { escapeMarkup, metricName } from './charts.js';
-import { mapPreviewLimit, previewSamples, sampleIdentity, sampleOutlineWeight, sampleRadius, sampleValue } from './map-comparison.js';
+import { comparisonOffset, mapPreviewLimit, previewSamples, sampleIdentity, sampleOutlineWeight, sampleRadius, sampleValue } from './map-comparison.js';
 import { layoutSectors, sectorKey, sectorColor, siteSectorKey } from './sector-style.js';
 
 const env = import.meta.env;
@@ -307,7 +307,7 @@ function positionSiteLabels(map, labels, footprints, samples, scale) {
   }
 }
 
-export function createMapView(element, selector, reportError, capture = false, { planar = false, onRotate, onRotating } = {}) {
+export function createMapView(element, selector, reportError, capture = false, { planar = false, onRotate, onRotating, onComparisonLayout } = {}) {
   const map = L.map(element, { preferCanvas: true, minZoom: planar ? -8 : 1, maxZoom: planar ? 10 : 20, attributionControl: true,
     zoomAnimation: !capture, fadeAnimation: !capture, rotate: true, bearing: 0, rotateControl: false, touchRotate: !capture,
     shiftKeyRotate: !capture, pitchDrag: false, touchPitch: false, zoomSnap: .25, ...(planar ? { crs: L.CRS.Simple } : {}) });
@@ -323,10 +323,33 @@ export function createMapView(element, selector, reportError, capture = false, {
   const markerEditor = L.layerGroup();
   const comparisonPane = capture ? null : map.createPane('kpi-comparison', map.getPane('norotatePane'));
   let comparisonCanvas, comparisonContext, comparisonFrame, comparisonLayers = [], comparisonFilter;
+  let comparisonSize;
   const comparisonHits = new Map(), visibleComparisons = new Map(), primarySamples = new Map();
   const hoverTooltip = capture ? null : L.tooltip({ direction: 'top', offset: [0, -6], className: 'survey-point-tooltip' });
   let tooltipSample;
   let hasOffscreenComparison = false;
+  function defaultComparisonOffset(index) {
+    return comparisonSize && comparisonOffset(index, comparisonSize);
+  }
+  function measureComparisonLayout() {
+    if (!comparisonLayers.some(({ offset }) => !offset)) return;
+    const extent = L.bounds([]);
+    const extend = coords => extent.extend(map.latLngToContainerPoint(L.GeoJSON.coordsToLatLng(coords)));
+    for (const coords of fitPoints) extend(coords);
+    for (const { points } of comparisonLayers) {
+      for (const { coords, sample } of points) {
+        if (!comparisonFilter || comparisonFilter.has(sample)) extend(coords);
+      }
+    }
+    const { x: width, y: height } = extent.isValid() ? extent.getSize() : L.point(0, 0);
+    const { x: viewWidth, y: viewHeight } = map.getSize();
+    comparisonSize = { width, height, viewWidth, viewHeight };
+    onComparisonLayout?.();
+  }
+  function updateComparisonLayout() {
+    measureComparisonLayout();
+    scheduleComparisons();
+  }
   function closeHoverTooltip() {
     hoverTooltip?.remove();
     tooltipSample = undefined;
@@ -388,7 +411,8 @@ export function createMapView(element, selector, reportError, capture = false, {
     comparisonHits.clear();
     visibleComparisons.clear();
     tooltipSample = undefined;
-    for (const { name, points, offset: [dx, dy] } of comparisonLayers) {
+    for (const [index, { name, points, offset }] of comparisonLayers.entries()) {
+      const [dx, dy] = offset ?? defaultComparisonOffset(index);
       let visible = false;
       for (const { coords, color, sample, value } of points) {
         if (comparisonFilter && !comparisonFilter.has(sample)) continue;
@@ -425,6 +449,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     comparisonLayers = layers;
     comparisonFilter = filter;
     if (!layers.length) {
+      comparisonSize = undefined;
       comparisonHits.clear();
       visibleComparisons.clear();
       cancelAnimationFrame(comparisonFrame);
@@ -442,6 +467,7 @@ export function createMapView(element, selector, reportError, capture = false, {
       comparisonPane.append(canvas);
     }
     if (fitIfHidden) map.invalidateSize();
+    measureComparisonLayout();
     drawComparisons();
     if (fitIfHidden && !filter && hasOffscreenComparison) {
       fit([], true);
@@ -449,7 +475,8 @@ export function createMapView(element, selector, reportError, capture = false, {
     }
   }
   if (!capture) {
-    map.on('move zoom zoomend resize rotate', scheduleComparisons);
+    map.on('move zoom rotate', scheduleComparisons);
+    map.on('zoomend resize', updateComparisonLayout);
     map.on('movestart zoomstart rotate resize', closeHoverTooltip);
     map.on('mousemove', ({ containerPoint, originalEvent }) => {
       if (!originalEvent.buttons && !originalEvent.target.closest('.leaflet-control, .leaflet-popup, .path-marker')) {
@@ -624,7 +651,8 @@ export function createMapView(element, selector, reportError, capture = false, {
     map.invalidateSize();
     const points = capture && floorPlan ? [] : [...fitPoints];
     let offsetX = 0, offsetY = 0;
-    for (const { points: samples, offset: [dx, dy] } of comparisonLayers) {
+    for (const [index, { points: samples, offset }] of comparisonLayers.entries()) {
+      const [dx, dy] = offset ?? defaultComparisonOffset(index);
       let included = false;
       for (const { coords, sample } of samples) {
         if (comparisonFilter && !comparisonFilter.has(sample)) continue;
@@ -704,6 +732,7 @@ export function createMapView(element, selector, reportError, capture = false, {
       rotation?.update(!quiet);
       quiet = false;
       placeLabels();
+      updateComparisonLayout();
       onRotate?.(bearing);
     }, 250);
   });
@@ -869,7 +898,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     }
     return { plotted, sitesPlotted };
   }
-  return { render, editMarkers, setComparisons, drawComparisons, setBasemap, setSiteStyle, setPlanStyle, planIsBasemap, setFloorPlan, setBearing(degrees) {
+  return { render, editMarkers, setComparisons, drawComparisons, defaultComparisonOffset, setBasemap, setSiteStyle, setPlanStyle, planIsBasemap, setFloorPlan, setBearing(degrees) {
     if (setBearing(degrees)) quiet = true;
   }, getBearing: () => normalBearing(map.getBearing()),
     alignToFloorPlan, planar, fit, clear, selectSample, setSiteOverlay, setSamples(samples) {

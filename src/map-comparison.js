@@ -13,10 +13,13 @@ export function previewSamples(features) {
     features[Math.floor(index * (features.length - 1) / (mapPreviewLimit - 1))]);
 }
 
-export function comparisonOffset(index) {
+export function comparisonOffset(index, { width, height, viewWidth, viewHeight }) {
   const gap = 2;
   const step = 2 * sampleRadius + gap;
-  return [step * index, -Math.ceil(2 * step + sampleOutlineWeight / 2)];
+  const clearance = Math.ceil(step + sampleOutlineWeight / 2);
+  const x = Math.max(clearance, Math.min(Math.ceil(width) + clearance, Math.floor(viewWidth / 3)));
+  const y = Math.max(sampleRadius, Math.ceil(Math.min(height, viewHeight) / 4));
+  return [x + step * index, -y];
 }
 
 export function sampleIdentity({ DEVICE, LOG_ROW }) {

@@ -13,7 +13,7 @@ import { reportOptions } from './report-options.js';
 import { sortableList } from './sortable-list.js';
 import { mapWorkbook, validCoordinates } from './geo.js';
 import { outdoorMarkers, positionSurvey } from './indoor.js';
-import { comparisonOffset, sampleIdentity } from './map-comparison.js';
+import { sampleIdentity } from './map-comparison.js';
 
 const $ = id => document.getElementById(id);
 const themeSwitch = $('theme-switch');
@@ -472,7 +472,7 @@ async function renderMap(preserveSelection = false, keepViewport = false) {
       $('basemap-status').hidden = !message;
       $('retry-basemap').hidden = !retry;
     }, false,
-      { planar, onRotate: storeBearing, onRotating: showPlanBearing });
+      { planar, onRotate: storeBearing, onRotating: showPlanBearing, onComparisonLayout: updateComparisonControls });
     mapView.setSiteStyle(siteStyle());
     mapView.setHoverLinks($('show-hover-links').checked);
     if ($('basemap').querySelector(`option[value="${chosenBasemap}"]`)?.disabled) chosenBasemap = 'local';
@@ -587,19 +587,19 @@ function renderComparisonChoices() {
 }
 
 function offsetForComparison(key, index) {
-  return customComparisonOffsets.get(key) ?? comparisonOffset(index);
+  return customComparisonOffsets.get(key) ?? mapView?.defaultComparisonOffset(index);
 }
 
 function updateComparisonControls() {
   let count = 0;
   for (const choice of $('kpi-comparison-options').children) {
     const box = choice.querySelector('input[type="checkbox"]');
-    const [x, y] = offsetForComparison(box.value, count);
+    const offset = box.checked ? offsetForComparison(box.value, count) : undefined;
     if (box.checked) count++;
     const [xInput, yInput] = choice.querySelectorAll('input[type="number"]');
-    xInput.disabled = yInput.disabled = !box.checked;
-    xInput.value = x;
-    yInput.value = y;
+    xInput.disabled = yInput.disabled = !offset;
+    xInput.value = offset?.[0] ?? '';
+    yInput.value = offset?.[1] ?? '';
   }
   $('kpi-comparison-count').textContent = count ? `(${count})` : '';
 }
@@ -613,6 +613,7 @@ function clearComparisons() {
     $('legend-title').hidden = active.legend.title === 'KPI thresholds';
   }
   mapView?.setComparisons([]);
+  updateComparisonControls();
   $('kpi-comparison-legends').replaceChildren();
   $('kpi-comparison-legends').hidden = true;
   $('kpi-comparison-status').hidden = true;
@@ -623,8 +624,8 @@ function drawComparisonLayers(fitIfHidden = false) {
   if (!active?.comparisons?.length) return;
   const filter = active.isolated
     ? new Set(active.visibleSamples.features.map(({ properties }) => sampleIdentity(properties))) : undefined;
-  mapView.setComparisons(active.comparisons.map(({ key, name, points }, index) => ({
-    name, points, offset: offsetForComparison(key, index),
+  mapView.setComparisons(active.comparisons.map(({ key, name, points }) => ({
+    name, points, offset: customComparisonOffsets.get(key),
   })), filter, fitIfHidden);
 }
 
