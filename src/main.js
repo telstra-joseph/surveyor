@@ -967,15 +967,12 @@ function removeWorkbook(index) {
 const rowSurvey = new WeakMap();
 function updateWorkbookRow(row, index) {
   const survey = rowSurvey.get(row);
-  const tag = `S${index + 1}`;
-  const name = row.querySelector('.workbook-description');
-  const number = document.createElement('strong');
-  number.textContent = tag;
-  name.replaceChildren(number, ` ${deviceName(survey)} · ${survey.filename} · ${format(survey.rows)} series rows`);
-  row.querySelector('[data-sort-handle]')?.setAttribute('aria-label', `Reorder workbook ${tag}: ${survey.filename}`);
-  row.querySelector('[data-remove]').setAttribute('aria-label', `Remove workbook ${tag}: ${survey.filename}`);
+  const position = index + 1;
+  row.querySelector('.workbook-position').textContent = position;
+  row.querySelector('[data-sort-handle]')?.setAttribute('aria-label', `Reorder workbook ${position}: ${survey.filename}`);
+  row.querySelector('[data-remove]').setAttribute('aria-label', `Remove workbook ${position}: ${survey.filename}`);
   const planLabel = row.querySelector('.plan-select > .visually-hidden');
-  if (planLabel) planLabel.textContent = `Floor plan for ${tag}`;
+  if (planLabel) planLabel.textContent = `Floor plan for workbook ${position}: ${survey.filename}`;
 }
 
 const workbookSort = sortableList($('source-list'), (row, rows, group) => {
@@ -984,8 +981,8 @@ const workbookSort = sortableList($('source-list'), (row, rows, group) => {
   renderSurvey(false, false);
   const first = rows.indexOf(group[0]) + 1;
   sourceStatus('status', group.length > 1
-    ? `Moved ${group.length} workbooks to S${first}–S${first + group.length - 1}.`
-    : `${rowSurvey.get(row).filename} moved to S${first}.`);
+    ? `Moved ${group.length} workbooks to positions ${first}–${first + group.length - 1}.`
+    : `${rowSurvey.get(row).filename} moved to position ${first}.`);
   persistIfKept();
 }, {
   scroll: document.scrollingElement,
@@ -997,12 +994,15 @@ function renderWorkbookList() {
   $('workbook-order-hint').hidden = surveys.length < 2;
   $('source-list').replaceChildren(...surveys.map((survey, index) => {
     const item = document.createElement('li');
+    const position = document.createElement('strong');
     const label = document.createElement('span');
     const description = document.createElement('span');
     const button = document.createElement('button');
     rowSurvey.set(item, survey);
+    position.className = 'workbook-position';
+    item.append(position);
     label.className = 'workbook-name';
-    description.className = 'workbook-description';
+    description.textContent = `${deviceName(survey)} · ${survey.filename} · ${format(survey.rows)} series rows`;
     if (surveys.length > 1) {
       const handle = document.createElement('button');
       handle.type = 'button';
@@ -1052,7 +1052,7 @@ function renderWorkbookList() {
         if (select.value) survey.planId = select.value;
         else delete survey.planId;
         const plan = planFor(survey);
-        sourceStatus('plan-status', `S${surveys.indexOf(survey) + 1} ${plan ? `placed on floor plan ${plan.name}` : 'uses its workbook positions'}.`);
+        sourceStatus('plan-status', `Workbook ${surveys.indexOf(survey) + 1} ${plan ? `placed on floor plan ${plan.name}` : 'uses its workbook positions'}.`);
         renderSurvey();
         persistIfKept();
       });

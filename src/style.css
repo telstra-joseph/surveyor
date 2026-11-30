@@ -73,6 +73,7 @@ p { color: var(--muted); margin-block: .6rem 1rem; }
 .source-feedback p { margin: 0; }
 #source-list { list-style: none; padding: 0; }
 #source-list li { display: flex; align-items: center; gap: .5rem; margin-block: .25rem; }
+#source-list .workbook-position { min-width: 3ch; font-variant-numeric: tabular-nums; }
 #source-list span { overflow-wrap: anywhere; }
 #source-list button { flex: none; min-width: var(--button-size); padding: 0; font-size: 1.25rem; }
 #source-list li > span { flex: 1; }
@@ -539,6 +540,7 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
   #workspace { inline-size: var(--button-size); padding-inline: 0; }
   #workspace > span { display: none; }
   #source-list li { flex-wrap: wrap; }
-  #source-list li > span { flex-basis: calc(100% - var(--button-size) - .5rem); min-width: 0; }
+  #source-list li > span { flex-basis: calc(100% - 3ch - .5rem); min-width: 0; }
+  #source-list [data-sort-handle] + .workbook-name { flex-basis: calc(100% - 3ch - var(--button-size) - 1rem); }
   .source, .filters { grid-template-columns: minmax(0, 1fr); }
 }
