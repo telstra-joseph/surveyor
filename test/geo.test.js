@@ -14,16 +14,18 @@ const lte = `SiteID,Latitude,Longitude,Sector_ID,DL_EARFCN,PCI,ECI,Cell_Name
 far,-35,153,B,1725,8,987,Far LTE
 near,-32.8,151.6,A,1725,8,123,`;
 
-test('default comparison slots leave a visible gap above the primary outline and between markers', () => {
+test('default comparison slots run rightward while clearing the primary outline and adjacent markers', () => {
   const slots = Array.from({ length: 25 }, (_, index) => comparisonOffset(index));
-  for (const [index, [x, y]] of slots.entries()) {
-    const previousTop = index ? slots[index - 1][1] - sampleRadius : -sampleRadius - sampleOutlineWeight / 2;
-    assert.equal(x, 0);
-    assert.ok(previousTop - (y + sampleRadius) >= 2);
+  const [firstX, firstY] = slots[0];
+  assert.equal(firstX, 0);
+  assert.ok(-sampleRadius - sampleOutlineWeight / 2 - (firstY + sampleRadius) >= 2);
+  for (const [index, [x, y]] of slots.slice(1).entries()) {
+    assert.equal(y, firstY);
+    assert.ok((x - sampleRadius) - (slots[index][0] + sampleRadius) >= 2);
   }
 });
 
-test('comparison layers retain workbook row identities and coordinates while using KPI colours', () => {
+test('comparison layers retain workbook row identities, coordinates and displayed values', () => {
   const key = 'LTE_UE_RSRP';
   const coords = [151.61, -32.81];
   const book = (tag, value) => ({ tag, color: '#000000', survey: {
@@ -33,7 +35,7 @@ test('comparison layers retain workbook row identities and coordinates while usi
   const items = workbooks.map(({ tag, color }) => ({ tag, name: tag, color }));
   const { count, points, entries } = mapComparison({ key, workbooks, items, snapshots: [] });
   assert.equal(count, 2);
-  assert.deepEqual(points.map(point => [point.sample, point.coords]), [['S2:3', coords], ['S5:3', coords]]);
+  assert.deepEqual(points.map(point => [point.sample, point.coords, point.value]), [['S2:3', coords, '-85'], ['S5:3', coords, '-125']]);
   assert.notEqual(points[0].color, points[1].color);
   assert.ok(points.every(point => entries.some(entry => entry.color === point.color)));
 });

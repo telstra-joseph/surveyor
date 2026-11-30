@@ -1,4 +1,4 @@
-import { callDropKey, metricName } from './charts.js';
+import { callDropKey, format, metricName } from './charts.js';
 import { mapFeatures } from './geo.js';
 import { mapLegendExportEntry, mapLegendFilter, mapPointLegend } from './map-colors.js';
 import { supportsMapThresholds } from './map-thresholds.js';
@@ -16,11 +16,15 @@ export function previewSamples(features) {
 export function comparisonOffset(index) {
   const gap = 2;
   const step = 2 * sampleRadius + gap;
-  return [0, -Math.ceil(step * (index + 1) + sampleOutlineWeight / 2)];
+  return [step * index, -Math.ceil(step + sampleOutlineWeight / 2)];
 }
 
 export function sampleIdentity({ DEVICE, LOG_ROW }) {
   return `${DEVICE}:${LOG_ROW}`;
+}
+
+export function sampleValue({ CATEGORY, VALUE }) {
+  return CATEGORY || (VALUE == null ? 'No reading for this KPI' : format(VALUE));
 }
 
 export function mapComparison({ key, workbooks, items, snapshots }) {
@@ -31,7 +35,7 @@ export function mapComparison({ key, workbooks, items, snapshots }) {
     entries: key === callDropKey ? entries : mapLegendFilter(map, entries).entries.map(entry => mapLegendExportEntry(entry, showCounts)),
     count: map.samples.features.length,
     points: previewSamples(map.samples.features).map(({ geometry, properties }) => ({
-      coords: geometry.coordinates, color: properties.COLOR, sample: sampleIdentity(properties),
+      coords: geometry.coordinates, color: properties.COLOR, sample: sampleIdentity(properties), value: sampleValue(properties),
     })),
   };
 }

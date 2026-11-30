@@ -1,8 +1,8 @@
 import L from './leaflet-global.js';
 import 'leaflet-rotate';
 import 'leaflet/dist/leaflet.css';
-import { escapeMarkup, format, metricName } from './charts.js';
-import { mapPreviewLimit, previewSamples, sampleOutlineWeight, sampleRadius } from './map-comparison.js';
+import { escapeMarkup, metricName } from './charts.js';
+import { mapPreviewLimit, previewSamples, sampleIdentity, sampleOutlineWeight, sampleRadius, sampleValue } from './map-comparison.js';
 import { layoutSectors, sectorKey, sectorColor, siteSectorKey } from './sector-style.js';
 
 const env = import.meta.env;
@@ -25,8 +25,6 @@ export function cellDescription(props, prefix) {
     get('CELL') && `cell ${get('CELL')}`, get('SITE') && `site ${get('SITE')}`,
     get('COUNT') > 1 && `${get('COUNT')} matches`, get('KM') != null && `${get('KM')} km`].filter(Boolean).join(' · ');
 }
-
-const sampleValue = ({ CATEGORY, VALUE }) => CATEGORY || (VALUE == null ? 'No reading for this KPI' : format(VALUE));
 
 function samplePopup(props) {
   const popup = document.createElement('dl');
@@ -100,6 +98,7 @@ function siteLabels({ features }) {
 }
 
 const sampleOpacity = .92;
+const comparisonHitSize = 2 * sampleRadius;
 
 // Draws a floor-plan image through its three georeferenced corners, including rotation and skew.
 const FloorPlanLayer = L.Layer.extend({
@@ -311,7 +310,7 @@ function positionSiteLabels(map, labels, footprints, samples, scale) {
 export function createMapView(element, selector, reportError, capture = false, { planar = false, onRotate, onRotating } = {}) {
   const map = L.map(element, { preferCanvas: true, minZoom: planar ? -8 : 1, maxZoom: planar ? 10 : 20, attributionControl: true,
     zoomAnimation: !capture, fadeAnimation: !capture, rotate: true, bearing: 0, rotateControl: false, touchRotate: !capture,
-    shiftKeyRotate: !capture, zoomSnap: .25, ...(planar ? { crs: L.CRS.Simple } : {}) });
+    shiftKeyRotate: !capture, pitchDrag: false, touchPitch: false, zoomSnap: .25, ...(planar ? { crs: L.CRS.Simple } : {}) });
   map.attributionControl.setPrefix(false);
   // A bearing can only be applied to a loaded map, and it must be set before fitting the samples.
   map.setView([0, 0], planar ? 0 : 1, { animate: false });
@@ -324,7 +323,48 @@ export function createMapView(element, selector, reportError, capture = false, {
   const markerEditor = L.layerGroup();
   const comparisonPane = capture ? null : map.createPane('kpi-comparison', map.getPane('norotatePane'));
   let comparisonCanvas, comparisonContext, comparisonFrame, comparisonLayers = [], comparisonFilter;
+  const comparisonHits = new Map(), visibleComparisons = new Map(), primarySamples = new Map();
+  const hoverTooltip = capture ? null : L.tooltip({ direction: 'top', offset: [0, -6], className: 'survey-point-tooltip' });
+  let tooltipSample;
   let hasOffscreenComparison = false;
+  function closeHoverTooltip() {
+    hoverTooltip?.remove();
+    tooltipSample = undefined;
+  }
+  function showHoverTooltip(sample, anchor) {
+    if (!hoverTooltip) return;
+    if (sample !== tooltipSample) {
+      const content = document.createElement('div');
+      const append = (name, value) => {
+        const line = document.createElement('div');
+        line.textContent = `${name}: ${value}`;
+        content.append(line);
+      };
+      const primary = primarySamples.get(sample);
+      if (primary) append(metricName(primary.KPI), sampleValue(primary));
+      for (const { name, value } of visibleComparisons.get(sample) || []) append(name, value);
+      hoverTooltip.setContent(content);
+      tooltipSample = sample;
+    }
+    hoverTooltip.setLatLng(anchor);
+    if (!map.hasLayer(hoverTooltip)) hoverTooltip.addTo(map);
+  }
+  function comparisonAt({ x, y }) {
+    let hit, distance = sampleRadius ** 2;
+    const column = Math.floor(x / comparisonHitSize), row = Math.floor(y / comparisonHitSize);
+    for (let i = column - 1; i <= column + 1; i++) {
+      for (let j = row - 1; j <= row + 1; j++) {
+        for (const point of comparisonHits.get(`${i}:${j}`) || []) {
+          const squared = (point.x - x) ** 2 + (point.y - y) ** 2;
+          if (squared <= distance) {
+            distance = squared;
+            hit = point;
+          }
+        }
+      }
+    }
+    return hit;
+  }
   function drawComparisons() {
     cancelAnimationFrame(comparisonFrame);
     comparisonFrame = undefined;
@@ -345,9 +385,12 @@ export function createMapView(element, selector, reportError, capture = false, {
     ctx.globalAlpha = sampleOpacity;
     let left = width, top = height, right = 0, bottom = 0;
     hasOffscreenComparison = false;
-    for (const { points, offset: [dx, dy] } of comparisonLayers) {
+    comparisonHits.clear();
+    visibleComparisons.clear();
+    tooltipSample = undefined;
+    for (const { name, points, offset: [dx, dy] } of comparisonLayers) {
       let visible = false;
-      for (const { coords, color, sample } of points) {
+      for (const { coords, color, sample, value } of points) {
         if (comparisonFilter && !comparisonFilter.has(sample)) continue;
         const point = map.latLngToContainerPoint(L.GeoJSON.coordsToLatLng(coords));
         const x = point.x + dx, y = point.y + dy;
@@ -361,6 +404,12 @@ export function createMapView(element, selector, reportError, capture = false, {
         ctx.beginPath();
         ctx.arc(x, y, sampleRadius, 0, 2 * Math.PI);
         ctx.fill();
+        const hit = { x, y, sample, name, value };
+        const cell = `${Math.floor(x / comparisonHitSize)}:${Math.floor(y / comparisonHitSize)}`;
+        if (!comparisonHits.has(cell)) comparisonHits.set(cell, []);
+        comparisonHits.get(cell).push(hit);
+        if (!visibleComparisons.has(sample)) visibleComparisons.set(sample, []);
+        visibleComparisons.get(sample).push(hit);
       }
       if (points.length && !visible) hasOffscreenComparison = true;
     }
@@ -372,9 +421,12 @@ export function createMapView(element, selector, reportError, capture = false, {
     if (comparisonCanvas && comparisonFrame === undefined) comparisonFrame = requestAnimationFrame(drawComparisons);
   }
   function setComparisons(layers, filter, fitIfHidden = false) {
+    closeHoverTooltip();
     comparisonLayers = layers;
     comparisonFilter = filter;
     if (!layers.length) {
+      comparisonHits.clear();
+      visibleComparisons.clear();
       cancelAnimationFrame(comparisonFrame);
       comparisonFrame = undefined;
       comparisonCanvas?.remove();
@@ -396,7 +448,29 @@ export function createMapView(element, selector, reportError, capture = false, {
       drawComparisons();
     }
   }
-  if (!capture) map.on('move zoom zoomend resize rotate', scheduleComparisons);
+  if (!capture) {
+    map.on('move zoom zoomend resize rotate', scheduleComparisons);
+    map.on('movestart zoomstart rotate resize', closeHoverTooltip);
+    map.on('mousemove', ({ containerPoint, originalEvent }) => {
+      if (!originalEvent.buttons && !originalEvent.target.closest('.leaflet-control, .leaflet-popup, .path-marker')) {
+        const hit = comparisonHits.size && comparisonAt(containerPoint);
+        if (hit) {
+          showHoverTooltip(hit.sample, map.containerPointToLatLng([hit.x, hit.y]));
+          return;
+        }
+        if (hovered) {
+          const anchor = L.GeoJSON.coordsToLatLng(hovered.geometry.coordinates);
+          if (map.latLngToContainerPoint(anchor).distanceTo(containerPoint) <= sampleRadius + sampleOutlineWeight / 2) {
+            showHoverTooltip(sampleIdentity(hovered.properties), anchor);
+            return;
+          }
+        }
+      }
+      closeHoverTooltip();
+    });
+    L.DomEvent.on(element, 'mouseleave', closeHoverTooltip);
+    map.on('unload', () => L.DomEvent.off(element, 'mouseleave', closeHoverTooltip));
+  }
   if (!capture) {
     const pane = map.createPane('marker-path', map.getPane('rotatePane'));
     pane.style.zIndex = '420';
@@ -704,6 +778,8 @@ export function createMapView(element, selector, reportError, capture = false, {
   }
   function clearLayers() {
     clearHover();
+    closeHoverTooltip();
+    primarySamples.clear();
     points?.remove();
     cells?.remove();
     points = cells = bounds = undefined;
@@ -719,17 +795,14 @@ export function createMapView(element, selector, reportError, capture = false, {
   }
   function renderSamples(samples) {
     clearHover();
+    closeHoverTooltip();
+    primarySamples.clear();
     points?.remove();
     points = L.geoJSON(preview(samples), {
       pointToLayer: ({ properties }, latLng) => L.circleMarker(latLng, { radius: sampleRadius, stroke: false, color: outlineColor(properties), weight: sampleOutlineWeight,
         fillColor: properties.COLOR, fillOpacity: sampleOpacity }),
       onEachFeature: (feature, layer) => {
-        if (!capture) layer.bindTooltip(() => {
-          const label = document.createElement('span');
-          const { properties } = feature;
-          label.textContent = `${metricName(properties.KPI)}: ${sampleValue(properties)}`;
-          return label;
-        }, { direction: 'top', offset: [0, -6], className: 'survey-point-tooltip' });
+        if (!capture) primarySamples.set(sampleIdentity(feature.properties), feature.properties);
         layer.on({
           mouseover: () => {
             layer.setStyle({ stroke: true });
