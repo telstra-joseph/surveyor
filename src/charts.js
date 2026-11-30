@@ -23,6 +23,7 @@ const names = {
   NR_RRC_CellAccessRelatedInfo_cellIdentity_0: '5G NR cell identity',
 };
 const colors = [theme.blue, theme.coral, '#007266', '#933576', theme.navy, '#955000', '#6540A7', '#496421'];
+export const datasetColor = index => colors[index % colors.length];
 export const metricName = key => names[key] || key.replaceAll('_', ' ');
 export const modes = { histogram: 'Distribution', series: 'Recorded samples', map: 'Map plot', statistics: 'Source statistics' };
 export const format = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 4 }).format;
@@ -42,7 +43,7 @@ export function datasets(surveys, key, mode) {
     const dropSeries = key === callDropKey && mode === 'series';
     return (mode === 'map' ? metric && hasMappedSamples(survey, metric) : data?.length) ? [{
       tag: `S${(survey.sourceIndex ?? index) + 1}`, name: deviceName(survey),
-      color: dropSeries ? dropLegendEntry.color : colors[index % colors.length],
+      color: dropSeries ? dropLegendEntry.color : datasetColor(index),
       group: Math.floor(index / colors.length), index, data: dropSeries ? data.filter(([, value]) => isDropDetected(value)) : data,
       // Each floor plan has its own coordinate frame, so map groups never mix plans.
       ...(mode === 'map' && survey.planId ? { plan: survey.planId } : {}),
@@ -143,7 +144,7 @@ export function chart(title, mode, items, page = 0) {
           const h = Math.max(2, bottom - yAt(value));
           rect(x - bar * .43, bottom - h, bar * .86, h, items[j].color);
         }
-        if (bar >= 14) text(items[j].tag, x, bottom + 12, 9, 'center');
+        if (bar >= 14 && items[j].tag) text(items[j].tag, x, bottom + 12, 9, 'center');
       });
     });
     text('Workbook ranges or categories', (left + right) / 2, 365, 15, 'center', theme.ink);

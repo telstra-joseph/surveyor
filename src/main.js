@@ -1567,7 +1567,7 @@ reportStop.addEventListener('click', () => {
   reportStop.disabled = true;
   reportController?.abort();
 });
-reportOptions($('report'), reportSurveys, async ({ surveys: selectedSurveys, keys, sections, thresholdOverrides }) => {
+reportOptions($('report'), reportSurveys, async ({ surveys: selectedSurveys, keys, sections, thresholdOverrides, smartCombined }) => {
   const location = $('location').value.trim() || 'Network survey';
   const reportStatus = $('report-status');
   const reportProgress = $('report-progress');
@@ -1597,8 +1597,8 @@ reportOptions($('report'), reportSurveys, async ({ surveys: selectedSurveys, key
     reportStatus.textContent = 'Assembling PowerPoint…';
     reportProgress.value = captureShare;
     const { buffer } = await workerRequest(new Worker(new URL('./report.worker.js', import.meta.url), { type: 'module' }),
-      { location, maps, sections, surveys: selectedSurveys.map(({ filename, profile, days, metrics, sourceIndex }) => ({
-        filename, profile, days, sourceIndex, metrics: metrics.filter(metric => keys.includes(metric.key))
+      { location, maps, sections, smartCombined, surveys: selectedSurveys.map(({ filename, profile, days, metrics }) => ({
+        filename, profile, days, metrics: metrics.filter(metric => keys.includes(metric.key))
           .map(({ key, series, histogram, statistics }) => ({ key, series, histogram, statistics })),
       })), keys }, ({ completed, total }) => {
         reportProgress.value = captureShare + (95 - captureShare) * completed / total;
@@ -1609,7 +1609,7 @@ reportOptions($('report'), reportSurveys, async ({ surveys: selectedSurveys, key
       `${filename(location)}-report.pptx`);
     const missing = maps.filter(map => map.missingBasemap).length;
     reportStatus.textContent = 'PowerPoint download started.' + (missing
-      ? ` Basemap unavailable on ${missing} ${missing === 1 ? 'slide' : 'slides'}; the survey points are included.` : '');
+      ? ` Basemap unavailable for ${missing} ${missing === 1 ? 'map' : 'maps'}; the survey points are included.` : '');
     reportStatusTimer = setTimeout(() => { reportStatus.textContent = ''; }, 10000);
   } catch (error) {
     reportStatus.textContent = signal.aborted ? 'PowerPoint export stopped.' : `PowerPoint export failed: ${error.message}`;

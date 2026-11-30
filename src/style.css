@@ -499,7 +499,8 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
 #report-step-content summary { font-weight: 700; cursor: pointer; }
 #report-step-content .checkbox-label, .report-order span { overflow-wrap: anywhere; }
 #report-divider-titles { margin-bottom: 1rem; }
-#report-divider-titles label { overflow-wrap: anywhere; }
+#report-divider-titles label { overflow-wrap: anywhere; font-weight: 400; }
+#report-step-content label > :is(input:not([type="checkbox"]), select) { font-weight: 400; }
 #report-options-error { color: var(--issue-ink); margin: 0; padding: 0 clamp(.75rem, 4vw, 1.4rem); }
 #report-options-error:not(:empty) { padding-block: .45rem; }
 .report-cutoffs { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); margin-top: .75rem; }

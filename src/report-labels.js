@@ -14,7 +14,7 @@ export function reportPointLegend(key, map, item) {
     title,
     entries: mapLegendFilter(map, entries).entries.map(entry => ({
       ...entry,
-      label: `${mapLegendEntryLabel(entry, true)} ${entry.share}`,
+      label: `${mapLegendEntryLabel(map.ueColors ? { ...entry, label: item.name } : entry, true)} ${entry.share}`,
       ...(showCounts ? { shape: 'circle' } : {}),
     })),
   };

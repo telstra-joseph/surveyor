@@ -28,6 +28,14 @@ export function applySavedKpiOrder(keys, saved) {
   return [...saved.filter(key => remaining.delete(key)), ...defaultReportKpiOrder([...remaining])];
 }
 
+export function parseSavedKpiLayout(text) {
+  const stored = JSON.parse(text ?? '[]');
+  const { order, excluded } = Array.isArray(stored) ? { order: stored, excluded: [] } : stored ?? {};
+  const isKeyList = list => Array.isArray(list) && list.every(key => typeof key === 'string');
+  if (!isKeyList(order) || !isKeyList(excluded)) throw new Error('Invalid saved layout.');
+  return { order, excluded };
+}
+
 export function groupReportFloors(surveys, order) {
   const groups = new Map();
   for (const index of order) {
@@ -68,8 +76,8 @@ export function reportOptions(openButton, getSurveys, onExport) {
   const nextLabel = next.querySelector('span');
   const stepPanels = [title.parentElement, content];
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let step, surveys, selected, order, floorOrder, kpiOrder, excludedKeys, overrides, floorSections, addDividers, dividerTitles;
-  let animations, savedKpiOrder, kpiStorageError;
+  let step, surveys, selected, order, floorOrder, kpiOrder, excludedKeys, overrides, floorSections, addDividers, dividerTitles, smartCombined;
+  let animations, savedKpiLayout, kpiStorageError;
   let customSections, customAssignments, nextSectionId;
 
   const metrics = () => order.flatMap(i => surveys[i].metrics);
@@ -86,15 +94,20 @@ export function reportOptions(openButton, getSurveys, onExport) {
     const ids = [...new Set([...floorOrder, ...groups.keys()])];
     return ids.filter(id => groups.has(id)).map(id => groups.get(id));
   };
+  const dividerName = ({ id, title }) => dividerTitles.get(id)?.trim() || title;
+  const floorName = floor => addDividers ? dividerName(floor) : floor.title;
 
   function renderCustomisation() {
     content.innerHTML = `<h4><label class="checkbox-label"><input type="checkbox" id="report-add-dividers" ${addDividers ? 'checked' : ''}
         aria-controls="report-divider-titles"> Section divider slides</label></h4>
-      <div id="report-divider-titles" ${addDividers ? '' : 'hidden'}>${hasFloorPlans() ? floors().map(({ id, title }, index) => `<label>
-        Divider title for ${escapeMarkup(title)}
+      <div id="report-divider-titles" ${addDividers ? '' : 'hidden'}>${hasFloorPlans() ? floors().map((floor, index) => `<label>
+        Divider title for <span data-divider-name>${escapeMarkup(dividerName(floor))}</span>
         <input type="text" maxlength="120" data-divider-title="${index}"
-          value="${escapeMarkup(dividerTitles.get(id) ?? title)}">
+          value="${escapeMarkup(dividerTitles.get(floor.id) ?? floor.title)}">
       </label>`).join('') : '<p>Name sections and assign workbooks in the next step.</p>'}</div>
+      <label class="checkbox-label"><input type="checkbox" id="report-smart-combined" ${smartCombined ? 'checked' : ''}>
+        Smart combined slides</label>
+      <p class="hint">Show up to four UEs together for the same KPI within a section. Maps and different chart types stay separate.</p>
       <h4>Map thresholds</h4>`;
     const keys = editableKeys();
     if (!keys.length) {
@@ -120,8 +133,8 @@ export function reportOptions(openButton, getSurveys, onExport) {
 
   function renderOrder() {
     const custom = floorSections && !hasFloorPlans();
-    const items = floorSections ? floors().map(({ title, workbookIndexes }) => ({
-      name: title, description: `${workbookIndexes.length} ${workbookIndexes.length === 1 ? 'workbook' : 'workbooks'}`,
+    const items = floorSections ? floors().map(floor => ({
+      name: floorName(floor), description: `${floor.workbookIndexes.length} ${floor.workbookIndexes.length === 1 ? 'workbook' : 'workbooks'}`,
     })) : order.map(id => ({ name: workbookName(id), number: `S${id + 1}`, filename: surveys[id].filename }));
     content.innerHTML = `<label>PowerPoint layout
       <select id="report-layout">
@@ -157,7 +170,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
     content.innerHTML = `<div class="actions report-choice-actions">
       <button type="button" data-select="all">Select all</button>
       <button type="button" class="danger-action" data-select="none">Clear selection</button>
-      ${step === 1 ? '<button type="button" data-save-kpi-order>Save order as default</button>' : ''}
+      ${step === 1 ? '<button type="button" data-save-kpi-layout>Save as default layout</button>' : ''}
     </div>${step === 0
       ? `<div class="report-choices" role="group" aria-label="Workbooks">${surveys.map((_, i) =>
         checkbox(i, surveys[i].filename, selected.has(i), `S${i + 1}`)).join('')}</div>`
@@ -181,7 +194,6 @@ export function reportOptions(openButton, getSurveys, onExport) {
     const keys = new Set(rows.map(kpiKey));
     const ordered = rows.map(kpiKey).values();
     kpiOrder = kpiOrder.map(key => keys.has(key) ? ordered.next().value : key);
-    content.querySelector('[data-save-kpi-order]').textContent = 'Save order as default';
     const position = rows.indexOf(group[0]) + 1;
     status.textContent = group.length > 1
       ? `Moved ${group.length} KPIs to positions ${position}–${position + group.length - 1} of ${rows.length}.`
@@ -273,18 +285,16 @@ export function reportOptions(openButton, getSurveys, onExport) {
     stopTransition();
     surveys = getSurveys();
     order = surveys.map((_, i) => i);
-    savedKpiOrder = [];
+    savedKpiLayout = { order: [], excluded: [] };
     kpiStorageError = '';
     try {
-      const stored = JSON.parse(localStorage.getItem(kpiOrderStorageKey) ?? '[]');
-      if (!Array.isArray(stored) || !stored.every(key => typeof key === 'string')) throw new Error('Invalid saved order.');
-      savedKpiOrder = stored;
+      savedKpiLayout = parseSavedKpiLayout(localStorage.getItem(kpiOrderStorageKey));
     } catch (cause) {
-      kpiStorageError = `Could not load the default KPI order: ${cause.message}`;
+      kpiStorageError = `Could not load the default KPI layout: ${cause.message}`;
     }
-    kpiOrder = applySavedKpiOrder([...new Set(metrics().map(metric => metric.key))], savedKpiOrder);
+    kpiOrder = applySavedKpiOrder([...new Set(metrics().map(metric => metric.key))], savedKpiLayout.order);
     selected = new Set(order);
-    excludedKeys = new Set();
+    excludedKeys = new Set(savedKpiLayout.excluded);
     overrides = new Map();
     floorSections = true;
     floorOrder = [];
@@ -292,6 +302,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
     customAssignments = new Map();
     nextSectionId = 2;
     addDividers = false;
+    smartCombined = false;
     dividerTitles = new Map();
     step = 0;
     dialog.showModal();
@@ -317,6 +328,10 @@ export function reportOptions(openButton, getSurveys, onExport) {
   });
   content.addEventListener('input', ({ target }) => {
     error.textContent = '';
+    if (target.id === 'report-smart-combined') {
+      smartCombined = target.checked;
+      return;
+    }
     if (target.id === 'report-add-dividers') {
       addDividers = target.checked;
       if (addDividers) floorSections = true;
@@ -324,7 +339,9 @@ export function reportOptions(openButton, getSurveys, onExport) {
       return;
     }
     if (target.matches('[data-divider-title]')) {
-      dividerTitles.set(floors()[Number(target.dataset.dividerTitle)].id, target.value);
+      const floor = floors()[Number(target.dataset.dividerTitle)];
+      dividerTitles.set(floor.id, target.value);
+      target.closest('label').querySelector('[data-divider-name]').textContent = dividerName(floor);
       return;
     }
     if (target.id === 'report-layout') {
@@ -360,16 +377,21 @@ export function reportOptions(openButton, getSurveys, onExport) {
     if (target.matches('[data-select]')) {
       for (const box of content.querySelectorAll('input:not([data-sort-select])')) box.checked = target.dataset.select === 'all';
       error.textContent = '';
-    } else if (target.matches('[data-save-kpi-order]')) {
-      const saved = [...new Set([...availableKeys(), ...savedKpiOrder])];
+    } else if (target.matches('[data-save-kpi-layout]')) {
+      if (!captureStep(true)) return;
+      const keys = new Set(availableKeys());
+      const saved = {
+        order: [...new Set([...keys, ...savedKpiLayout.order])],
+        excluded: [...keys].filter(key => excludedKeys.has(key))
+          .concat(savedKpiLayout.excluded.filter(key => !keys.has(key))),
+      };
       try {
         localStorage.setItem(kpiOrderStorageKey, JSON.stringify(saved));
-        savedKpiOrder = saved;
+        savedKpiLayout = saved;
         error.textContent = kpiStorageError = '';
-        status.textContent = 'Default KPI order saved.';
-        target.textContent = 'Default order saved';
+        status.textContent = 'Default KPI layout saved.';
       } catch (cause) {
-        error.textContent = `Could not save the default KPI order: ${cause.message}`;
+        error.textContent = `Could not save the default KPI layout: ${cause.message}`;
       }
     } else if (target.matches('[data-reset]')) {
       const { threshold } = target.closest('details').dataset;
@@ -406,7 +428,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
         [customSections[i], customSections[position]] = [customSections[position], customSections[i]];
       } else if (floorSections) {
         const groups = floors();
-        name = groups[i].title;
+        name = floorName(groups[i]);
         floorOrder = groups.map(({ id }) => id);
         [floorOrder[i], floorOrder[position]] = [floorOrder[position], floorOrder[i]];
       } else {
@@ -426,11 +448,11 @@ export function reportOptions(openButton, getSurveys, onExport) {
       void changeStep(1);
     } else {
       dialog.close();
-      onExport({ surveys: order.map(i => ({ ...surveys[i], sourceIndex: i })), keys: availableKeys().filter(key => !excludedKeys.has(key)),
+      onExport({ surveys: order.map(i => ({ ...surveys[i], sourceIndex: i })), keys: availableKeys().filter(key => !excludedKeys.has(key)), smartCombined,
         sections: !floorSections ? undefined : !hasFloorPlans() ? customReportSections(customSections, customAssignments, order, addDividers)
-          : floors().map(({ id, title, workbookIndexes }) => ({
-          title, workbookIndexes: workbookIndexes.map(i => order.indexOf(i)),
-          dividerTitle: addDividers ? dividerTitles.get(id)?.trim() || title : undefined,
+          : floors().map(floor => ({
+          title: floor.title, workbookIndexes: floor.workbookIndexes.map(i => order.indexOf(i)),
+          dividerTitle: addDividers ? dividerName(floor) : undefined,
         })),
         thresholdOverrides: Object.fromEntries(editableKeys().filter(key => overrides.has(key)).map(key => [key, overrides.get(key)])) });
     }

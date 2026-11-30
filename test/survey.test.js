@@ -9,7 +9,7 @@ import { mapFeatures } from '../src/geo.js';
 import { mapImage, stackImages } from '../src/image-export.js';
 import { parseWorkbook } from '../src/survey.js';
 import { orderWorkbookBatch, workerRequest } from '../src/workers.js';
-import { applySavedKpiOrder, customReportSections, defaultReportKpiOrder, groupReportFloors } from '../src/report-options.js';
+import { applySavedKpiOrder, customReportSections, defaultReportKpiOrder, groupReportFloors, parseSavedKpiLayout } from '../src/report-options.js';
 import { parseWorkspace, workspaceSnapshot } from '../src/workspace.js';
 
 test('portable workspaces preserve workbook order, floor assignments, snapshots and view settings', async () => {
@@ -97,10 +97,10 @@ test('exports named custom sections in order and reports completed KPI groups', 
   assert.deepEqual(progress, [[1, 2], [2, 2]]);
   const slide = n => zip.file(`ppt/slides/slide${n}.xml`).async('string');
   assert.match(await slide(2), /<a:t>Drive route<\/a:t>/);
-  assert.match(await slide(3), /S5 UE4.*Drive route/);
+  assert.match(await slide(3), /Recorded samples \| UE4.*Drive route/);
   assert.match(await slide(4), /<a:t>Walk route<\/a:t>/);
-  assert.match(await slide(5), /S2 UE1.*Walk route/);
-  assert.match(await slide(6), /S7 UE6.*Walk route/);
+  assert.match(await slide(5), /Recorded samples \| UE1.*Walk route/);
+  assert.match(await slide(6), /Recorded samples \| UE6.*Walk route/);
 });
 
 test('worker progress keeps the request open until its final response', async () => {
@@ -132,6 +132,14 @@ test('restores saved KPI positions and adds newly available KPIs in their defaul
     ['Technology_Mode', 'NR_UE_PCI_0', 'LTE_UE_RSRP', 'NR_UE_SINR_0', 'LTE_UE_PCI'],
     ['LTE_UE_PCI', 'missing', 'Technology_Mode', 'LTE_UE_PCI'],
   ), ['LTE_UE_PCI', 'Technology_Mode', 'NR_UE_PCI_0', 'NR_UE_SINR_0', 'LTE_UE_RSRP']);
+});
+
+test('reads saved KPI selections and retains compatibility with order-only defaults', () => {
+  const order = ['LTE_UE_RSRP', 'LTE_UE_SINR'];
+  assert.deepEqual(parseSavedKpiLayout(JSON.stringify(order)), { order, excluded: [] });
+  const layout = { order, excluded: ['LTE_UE_SINR'] };
+  assert.deepEqual(parseSavedKpiLayout(JSON.stringify(layout)), layout);
+  assert.throws(() => parseSavedKpiLayout('{"order":[],"excluded":[3]}'), /Invalid saved layout/);
 });
 
 test('groups NR KPIs at the first NR entry while preserving order within both groups', () => {
@@ -241,10 +249,10 @@ test('PowerPoint uses a map or chart independently for each UE and KPI', async (
     assert.ok(map.includes(text), text);
   }
   assert.doesNotMatch(map, /Map plot|RSRP distribution|LTE sectors|F 700 MHz/i);
-  assert.match(map, /S1 test/);
-  assert.doesNotMatch(map, /S2 UE2/);
+  assert.match(map, /<a:t>test<\/a:t>/);
+  assert.doesNotMatch(map, /UE2/);
   const chartSlide = await zip.file('ppt/slides/slide3.xml').async('string');
-  assert.match(chartSlide, /Recorded samples \| S2 UE2/);
+  assert.match(chartSlide, /Recorded samples \| UE2/);
   assert.doesNotMatch(chartSlide, /<p:pic>/);
   assert.match(await zip.file('ppt/slides/slide4.xml').async('string'), /SINR distribution/);
 });
@@ -267,29 +275,29 @@ test('PowerPoint keeps UE slides separate within the requested floor sections', 
   [['Title', ['256']], ['Upper &amp; east', ['257']], ['Lower', ['258', '259']]]);
   assert.match(await read('slides/slide2'), /SINR.*Upper &amp; east/s);
   assert.match(await read('slides/slide3'), /SINR.*Lower/s);
-  assert.match(await read('slides/slide2'), /<a:t>S2<\/a:t>/);
-  assert.match(await read('slides/slide3'), /<a:t>S1<\/a:t>/);
-  assert.doesNotMatch(await read('slides/slide3'), /<a:t>S3<\/a:t>/);
-  assert.match(await read('slides/slide4'), /<a:t>S3<\/a:t>/);
+  assert.match(await read('slides/slide2'), /<a:t>Device 1<\/a:t>/);
+  assert.match(await read('slides/slide3'), /<a:t>Device 0<\/a:t>/);
+  assert.doesNotMatch(await read('slides/slide3'), /<a:t>Device 2<\/a:t>/);
+  assert.match(await read('slides/slide4'), /<a:t>Device 2<\/a:t>/);
   assert.equal(zip.file('ppt/slides/slide5.xml'), null);
 });
 
-test('PowerPoint keeps custom floor dividers and KPI slides in distinct sections with the same name', async () => {
+test('PowerPoint uses edited divider names for slides and sections without merging duplicates', async () => {
   const key = 'LTE_UE_SINR';
   const zip = await JSZip.loadAsync(await makeReport({
     location: 'Test site', keys: [key],
     surveys: ['second.xlsx', 'first.xlsx'].map(filename => ({ filename, metrics: [{ key, series: [[0, 1]] }] })),
     sections: [{ title: 'Level 1', workbookIndexes: [0], dividerTitle: 'Lobby & entrance' },
-      { title: 'Level 1', workbookIndexes: [1], dividerTitle: 'Upper floor' }],
+      { title: 'Level 2', workbookIndexes: [1], dividerTitle: 'Lobby & entrance' }],
   }));
   const slide = n => zip.file(`ppt/slides/slide${n}.xml`).async('string');
   assert.match(await slide(2), /<a:t>Lobby &amp; entrance<\/a:t>/);
-  assert.match(await slide(3), /SINR.*Level 1.*Page 3/s);
-  assert.match(await slide(4), /<a:t>Upper floor<\/a:t>/);
-  assert.match(await slide(5), /SINR.*Level 1.*Page 5/s);
+  assert.match(await slide(3), /SINR.*Lobby &amp; entrance.*Page 3/s);
+  assert.match(await slide(4), /<a:t>Lobby &amp; entrance<\/a:t>/);
+  assert.match(await slide(5), /SINR.*Lobby &amp; entrance.*Page 5/s);
   const deck = await zip.file('ppt/presentation.xml').async('string');
-  assert.match(deck, /name="Level 1"[^>]*><p14:sldIdLst><p14:sldId id="257"\/><p14:sldId id="258"\/>/);
-  assert.match(deck, /name="Level 1"[^>]*><p14:sldIdLst><p14:sldId id="259"\/><p14:sldId id="260"\/>/);
+  assert.match(deck, /name="Lobby &amp; entrance"[^>]*><p14:sldIdLst><p14:sldId id="257"\/><p14:sldId id="258"\/>/);
+  assert.match(deck, /name="Lobby &amp; entrance"[^>]*><p14:sldIdLst><p14:sldId id="259"\/><p14:sldId id="260"\/>/);
   assert.equal(zip.file('ppt/slides/slide6.xml'), null);
 });
 
@@ -388,7 +396,7 @@ test('PowerPoint numeric map legends use all located points for band and endpoin
     'Good: ≥ -95 dBm (2) 66.7%', 'Moderate: -105 to < -95 dBm (0) 0%',
     'Basic: -115 to < -105 dBm (1) 33.3%', 'No coverage: < -115 dBm (0) 0%',
   ]);
-  assert.deepEqual(legend('LTE_UE_RSRP', readings, 'ue'), ['S1 UE1 (3) 100%']);
+  assert.deepEqual(legend('LTE_UE_RSRP', readings, 'ue'), ['UE1 (3) 100%']);
   assert.deepEqual(legend('Example_Value', [2, 4, 6, 8]), ['2 (1) 33.3%', '6 (1) 33.3%']);
 });
 
@@ -433,8 +441,8 @@ test('PowerPoint fits 32 PCI entries in two columns before continuing a dense le
   const zip = await JSZip.loadAsync(deck);
   const slides = await Promise.all([2, 3, 4].map(number => zip.file(`ppt/slides/slide${number}.xml`).async('string')));
   assert.match(slides[0], /<p:pic>/);
-  assert.match(slides[0], /S1 UE1/);
-  assert.match(slides[2], /S2 UE2/);
+  assert.match(slides[0], /<a:t>UE1<\/a:t>/);
+  assert.match(slides[2], /<a:t>UE2<\/a:t>/);
   assert.match(slides[0], /\+40 values on following slides/);
   assert.doesNotMatch(slides[1], /<p:pic>/);
   assert.match(slides[1], /srgbClr val="D24C11"/);
@@ -537,8 +545,42 @@ test('keeps later workbooks in comparison groups on screen and gives each UE its
   const zip = await JSZip.loadAsync(await makeReport({ location: 'Test location', surveys, keys: [key] }));
   for (const [index, item] of groups.flat().entries()) {
     const slide = await zip.file(`ppt/slides/slide${index + 2}.xml`).async('string');
-    assert.deepEqual([...new Set([...slide.matchAll(/<a:t>(S\d+)<\/a:t>/g)].map(match => match[1]))], [item.tag]);
-    assert.ok(slide.includes(`${item.tag} ${item.name}`));
+    assert.doesNotMatch(slide, /<a:t>S\d+(?:<\/a:t>|\s)/);
+    assert.ok(slide.includes(`Distribution | ${item.name}`));
   }
   assert.equal(zip.file('ppt/slides/slide11.xml'), null);
+});
+
+test('smart PowerPoint slides combine common maps and charts by section, at most four UEs per slide', async () => {
+  const key = 'LTE_UE_RSRP';
+  const surveys = Array.from({ length: 8 }, (_, index) => ({
+    filename: `UE${index + 1}.xlsx`,
+    metrics: [{ key, ...(index < 5 ? {} : { histogram: [['Good', index]] }) }],
+  }));
+  const maps = surveys.slice(0, 5).map((_, workbookIndex) => ({
+    key, workbookIndex, width: 1100, height: 530,
+    image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jFPsAAAAASUVORK5CYII=',
+    legend: { title: 'KPI thresholds', entries: Array.from({ length: workbookIndex === 0 ? 9 : 1 }, (_, index) => ({
+      label: `UE${workbookIndex + 1} band ${index + 1}`, color: '#0D54FF',
+    })) },
+  }));
+  const zip = await JSZip.loadAsync(await makeReport({
+    location: 'Test site', keys: [key], surveys, maps, smartCombined: true,
+    sections: [{ title: 'Floor A', workbookIndexes: [0, 5, 1, 2, 6, 3, 4] }, { title: 'Floor B', workbookIndexes: [7] }],
+  }));
+  const slide = n => zip.file(`ppt/slides/slide${n}.xml`).async('string');
+  const panels = await slide(2);
+  assert.equal((panels.match(/<p:pic>/g) ?? []).length, 4);
+  for (let ue = 1; ue <= 4; ue++) {
+    assert.match(panels, new RegExp(`<a:t>UE${ue}</a:t>`));
+    assert.match(panels, new RegExp(`<a:t>UE${ue} band 1</a:t>`));
+  }
+  assert.doesNotMatch(panels, /UE5|UE6|UE1 band 9/);
+  assert.match(await slide(3), /UE1 \| Floor A.*UE1 band 9/s);
+  assert.match(await slide(4), /UE5 \| Floor A.*<p:pic>/s);
+  const chartSlide = await slide(5);
+  assert.match(chartSlide, /Distribution \| Floor A.*<a:t>UE6<\/a:t>.*<a:t>UE7<\/a:t>/s);
+  assert.doesNotMatch(chartSlide, /<p:pic>|UE8|<a:t>S\d/);
+  assert.match(await slide(6), /Distribution \| UE8 \| Floor B/);
+  assert.equal(zip.file('ppt/slides/slide7.xml'), null);
 });
