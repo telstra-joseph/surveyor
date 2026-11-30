@@ -15,7 +15,7 @@ export function stackImages(title, ...images) {
   return imageSvg({ title, width, height: height - 12, content });
 }
 
-export function mapImage(element, title, includeTiles = false, { cropToFloorPlan } = {}) {
+export function mapImage(element, title, includeTiles = false, { cropToFloorPlan, comparisonBounds } = {}) {
   const viewport = element.getBoundingClientRect();
   const width = Math.round(element.clientWidth), height = Math.round(element.clientHeight);
   if (!width || !height) throw new Error('Open the map before exporting it.');
@@ -110,20 +110,26 @@ export function mapImage(element, title, includeTiles = false, { cropToFloorPlan
       return `<g transform="translate(${x} ${y})">${xml.serializeToString(node.cloneNode(true))}</g>`;
     }).join('');
     // Site markers and labels stay upright, so they are measured and drawn in screen space.
-    const upright = [...element.querySelectorAll('.actix-site-centre svg, .actix-site-label span')].map(actix(withinViewport)).join('');
+    const comparison = element.querySelector('.kpi-comparison-canvas');
+    const comparisonImage = comparison ? `<image x="0" y="0" width="${width}" height="${height}" href="${comparison.toDataURL()}"/>` : '';
+    const upright = comparisonImage + [...element.querySelectorAll('.actix-site-centre svg, .actix-site-label span')].map(actix(withinViewport)).join('');
     const aligned = `${basemap}${plans}${sectors}${overlays}`;
     const rotated = paneMatrix ? `<g transform="matrix(${['a', 'b', 'c', 'd', 'e', 'f'].map(key => +paneMatrix[key].toFixed(6)).join(' ')})">${aligned}</g>` : aligned;
     const paper = element.classList.contains('floor-plan-basemap') ? '#FFFFFF' : '#E6ECED';
     let cropX = 0, cropY = 0, outputWidth = width, outputHeight = height;
     if (planBounds) {
-      const paddedWidth = planBounds.w + 8, paddedHeight = planBounds.h + 8;
+      const left = Math.min(planBounds.x, comparisonBounds?.left ?? planBounds.x);
+      const top = Math.min(planBounds.y, comparisonBounds?.top ?? planBounds.y);
+      const right = Math.max(planBounds.x + planBounds.w, comparisonBounds?.right ?? -Infinity);
+      const bottom = Math.max(planBounds.y + planBounds.h, comparisonBounds?.bottom ?? -Infinity);
+      const paddedWidth = right - left + 8, paddedHeight = bottom - top + 8;
       const sourceWidth = planImage.naturalWidth || planImage.width;
       const sourceHeight = planImage.naturalHeight || planImage.height;
       const ratio = sourceWidth > 0 && sourceHeight > 0 ? sourceWidth / sourceHeight : paddedWidth / paddedHeight;
       outputWidth = Math.max(paddedWidth, paddedHeight * ratio);
       outputHeight = outputWidth / ratio;
-      cropX = planBounds.x + (planBounds.w - outputWidth) / 2;
-      cropY = planBounds.y + (planBounds.h - outputHeight) / 2;
+      cropX = (left + right - outputWidth) / 2;
+      cropY = (top + bottom - outputHeight) / 2;
     }
     const layers = planBounds ? `<g transform="translate(${-cropX} ${-cropY})">${rotated}${upright}</g>` : `${rotated}${upright}`;
     const content = `<rect width="100%" height="100%" fill="${paper}"/>${layers}`;

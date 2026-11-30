@@ -29,6 +29,11 @@ test('portable workspaces preserve workbook order, floor assignments, snapshots 
     theme: 'dark', outdoorBearing: 12, values: { 'image-format': 'png' }, checks: { 'show-sites': false },
   });
   assert.deepEqual(parseWorkspace(JSON.stringify(saved)), saved);
+  const withOutdoorPath = structuredClone(saved);
+  withOutdoorPath.imports.surveys[1].outdoorPath = { filename: 'Walk.mrk', markers: [[151, -32], [152, -33]] };
+  assert.deepEqual(parseWorkspace(JSON.stringify(withOutdoorPath)), withOutdoorPath);
+  withOutdoorPath.imports.surveys[1].outdoorPath.markers[1] = [152, -95];
+  assert.throws(() => parseWorkspace(JSON.stringify(withOutdoorPath)), /invalid workbooks/);
   for (const workbookSelection of [[], [1]]) {
     const filtered = { ...saved, view: { ...saved.view, workbookSelection } };
     assert.deepEqual(parseWorkspace(JSON.stringify(filtered)), filtered);
@@ -183,15 +188,22 @@ test('map image exports scaled Actix symbols and faded labels without fading sur
     naturalWidth: 200, naturalHeight: 100,
     getBoundingClientRect: () => ({ left: 21.5, top: 12.75, width: 30.25, height: 56.5 }),
   };
+  const comparison = { toDataURL: () => 'data:image/png;base64,comparison' };
   const indoorMap = {
     clientWidth: 100, clientHeight: 100, clientLeft: 0, clientTop: 0, dataset: {}, classList: { contains: () => true },
     getBoundingClientRect: () => ({ left: 0, top: 0 }),
-    querySelector: () => plan,
+    querySelector: selector => selector === '.kpi-comparison-canvas' ? comparison : plan,
     querySelectorAll: selector => layers[selector] || [],
   };
   const cropped = mapImage(indoorMap, 'Indoor map');
   assert.deepEqual([cropped.width, cropped.height], [129, 64.5]);
   assert.match(cropped.svg, /<g transform="translate\(27\.875 -8\.75\)".*data:image\/png;base64,points/);
+  assert.match(cropped.svg, /data:image\/png;base64,points".*<image x="0" y="0" width="100" height="100" href="data:image\/png;base64,comparison"/);
+  const expanded = mapImage(indoorMap, 'Indoor comparison', false, {
+    comparisonBounds: { left: 80, top: 20, right: 96, bottom: 34 },
+  });
+  assert.deepEqual([expanded.width, expanded.height], [129, 64.5]);
+  assert.match(expanded.svg, /<g transform="translate\(5\.75 -8\.75\)"/);
 
   plan.visibility = 'hidden';
   plan.src = 'data:image/png;base64,floorplan';

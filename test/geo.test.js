@@ -4,6 +4,7 @@ import ExcelJS from 'exceljs';
 import { closestSnapshot, mapFeatures, mapWorkbook, parseActix, radioFields } from '../src/geo.js';
 import { makeKml, makeShapefile } from '../src/gis-export.js';
 import { callDropKey, datasets, legendImage, toSvg } from '../src/charts.js';
+import { comparisonOffset, mapComparison } from '../src/map-comparison.js';
 import { mapLegendExportEntry, mapLegendFilter, mapPointLegend } from '../src/map-colors.js';
 import { applyMapThresholds } from '../src/map-thresholds.js';
 import { detectedCellOverlay, mapSectors, sectorLegendGroups } from '../src/sector-style.js';
@@ -12,6 +13,26 @@ import { parseWorkbook } from '../src/survey.js';
 const lte = `SiteID,Latitude,Longitude,Sector_ID,DL_EARFCN,PCI,ECI,Cell_Name
 far,-35,153,B,1725,8,987,Far LTE
 near,-32.8,151.6,A,1725,8,123,`;
+
+test('comparison slots stack directly above the original positions', () => {
+  const slots = Array.from({ length: 25 }, (_, index) => comparisonOffset(index));
+  assert.ok(slots.every(([x, y], index) => x === 0 && y <= (slots[index - 1]?.[1] ?? 0) - 10));
+});
+
+test('comparison layers retain workbook row identities and coordinates while using KPI colours', () => {
+  const key = 'LTE_UE_RSRP';
+  const coords = [151.61, -32.81];
+  const book = (tag, value) => ({ tag, color: '#000000', survey: {
+    filename: `${tag}.xlsx`, geography: { 3: { coords, radio: {} } }, metrics: [{ key, series: [[3, value], [4, value]] }],
+  } });
+  const workbooks = [book('S2', -85), book('S5', -125)];
+  const items = workbooks.map(({ tag, color }) => ({ tag, name: tag, color }));
+  const { count, points, entries } = mapComparison({ key, workbooks, items, snapshots: [] });
+  assert.equal(count, 2);
+  assert.deepEqual(points.map(point => [point.sample, point.coords]), [['S2:3', coords], ['S5:3', coords]]);
+  assert.notEqual(points[0].color, points[1].color);
+  assert.ok(points.every(point => entries.some(entry => entry.color === point.color)));
+});
 
 test('maps only geolocated call drop events with a single event legend', () => {
   const metric = { key: callDropKey, geoCount: 4, series: [[1, 0], [2, 1], [3, 2], [4, 1]], geoCategories: [[5, 'unknown']] };

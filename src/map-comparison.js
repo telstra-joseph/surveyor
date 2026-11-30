@@ -1,0 +1,33 @@
+import { callDropKey, metricName } from './charts.js';
+import { mapFeatures } from './geo.js';
+import { mapLegendExportEntry, mapLegendFilter, mapPointLegend } from './map-colors.js';
+import { supportsMapThresholds } from './map-thresholds.js';
+
+export const mapPreviewLimit = 6000;
+
+export function previewSamples(features) {
+  if (features.length <= mapPreviewLimit) return features;
+  return Array.from({ length: mapPreviewLimit }, (_, index) =>
+    features[Math.floor(index * (features.length - 1) / (mapPreviewLimit - 1))]);
+}
+
+export function comparisonOffset(index) {
+  return [0, -12 * (index + 1)];
+}
+
+export function sampleIdentity({ DEVICE, LOG_ROW }) {
+  return `${DEVICE}:${LOG_ROW}`;
+}
+
+export function mapComparison({ key, workbooks, items, snapshots }) {
+  const map = mapFeatures({ key, workbooks, snapshots, legendMode: supportsMapThresholds(key) ? 'thresholds' : 'auto' });
+  const { entries, showCounts } = mapPointLegend(key, map, items);
+  return {
+    key, name: metricName(key),
+    entries: key === callDropKey ? entries : mapLegendFilter(map, entries).entries.map(entry => mapLegendExportEntry(entry, showCounts)),
+    count: map.samples.features.length,
+    points: previewSamples(map.samples.features).map(({ geometry, properties }) => ({
+      coords: geometry.coordinates, color: properties.COLOR, sample: sampleIdentity(properties),
+    })),
+  };
+}

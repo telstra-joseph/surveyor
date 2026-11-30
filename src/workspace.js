@@ -1,3 +1,5 @@
+import { validCoordinates } from './geo.js';
+
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const arrayOf = (value, check) => Array.isArray(value) && value.every(check);
 const string = value => typeof value === 'string';
@@ -37,6 +39,8 @@ export function validateWorkspace(value) {
   if (!arrayOf(imports.surveys, survey => record(survey) && string(survey.filename) &&
       (survey.profile === undefined || string(survey.profile)) && finite(survey.rows) &&
       (survey.planId === undefined || planIds.has(survey.planId)) && arrayOf(survey.days, string) &&
+      (survey.outdoorPath === undefined || (record(survey.outdoorPath) && string(survey.outdoorPath.filename) &&
+        survey.outdoorPath.markers?.length > 0 && arrayOf(survey.outdoorPath.markers, point => pair(point) && validCoordinates(...point)))) &&
       record(survey.geography) && Object.values(survey.geography).every(validLocation) &&
       arrayOf(survey.metrics, validMetric))) {
     throw error('workbooks');

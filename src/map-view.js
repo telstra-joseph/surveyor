@@ -2,6 +2,7 @@ import L from './leaflet-global.js';
 import 'leaflet-rotate';
 import 'leaflet/dist/leaflet.css';
 import { escapeMarkup, format, metricName } from './charts.js';
+import { mapPreviewLimit, previewSamples } from './map-comparison.js';
 import { layoutSectors, sectorKey, sectorColor, siteSectorKey } from './sector-style.js';
 
 const env = import.meta.env;
@@ -99,6 +100,7 @@ function siteLabels({ features }) {
 }
 
 const sampleRadius = 5;
+const sampleOpacity = .92;
 
 // Draws a floor-plan image through its three georeferenced corners, including rotation and skew.
 const FloorPlanLayer = L.Layer.extend({
@@ -320,6 +322,114 @@ export function createMapView(element, selector, reportError, capture = false, {
   planPane.style.zIndex = '250';
   planPane.style.pointerEvents = 'none';
   let floorPlan;
+  const markerEditor = L.layerGroup();
+  const comparisonPane = capture ? null : map.createPane('kpi-comparison', map.getPane('norotatePane'));
+  let comparisonCanvas, comparisonContext, comparisonFrame, comparisonLayers = [], comparisonFilter;
+  function drawComparisons() {
+    cancelAnimationFrame(comparisonFrame);
+    comparisonFrame = undefined;
+    if (!comparisonCanvas) return;
+    L.DomUtil.setPosition(comparisonCanvas, map.containerPointToLayerPoint([0, 0]));
+    const { x: width, y: height } = map.getSize();
+    const ratio = window.devicePixelRatio || 1;
+    const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(height * ratio);
+    comparisonCanvas.style.width = `${width}px`;
+    comparisonCanvas.style.height = `${height}px`;
+    if (comparisonCanvas.width !== pixelWidth) comparisonCanvas.width = pixelWidth;
+    if (comparisonCanvas.height !== pixelHeight) comparisonCanvas.height = pixelHeight;
+    const ctx = comparisonContext;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    ctx.globalAlpha = sampleOpacity;
+    let left = width, top = height, right = 0, bottom = 0;
+    for (const { points, offset: [dx, dy] } of comparisonLayers) {
+      for (const { coords, color, sample } of points) {
+        if (comparisonFilter && !comparisonFilter.has(sample)) continue;
+        const point = map.latLngToContainerPoint(L.GeoJSON.coordsToLatLng(coords));
+        const x = point.x + dx, y = point.y + dy;
+        if (x <= -sampleRadius || x >= width + sampleRadius || y <= -sampleRadius || y >= height + sampleRadius) continue;
+        left = Math.min(left, x - sampleRadius);
+        top = Math.min(top, y - sampleRadius);
+        right = Math.max(right, x + sampleRadius);
+        bottom = Math.max(bottom, y + sampleRadius);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, y, sampleRadius, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    }
+    if (left < right && top < bottom) return {
+      left: Math.max(0, left), top: Math.max(0, top), right: Math.min(width, right), bottom: Math.min(height, bottom),
+    };
+  }
+  function scheduleComparisons() {
+    if (comparisonCanvas && comparisonFrame === undefined) comparisonFrame = requestAnimationFrame(drawComparisons);
+  }
+  function setComparisons(layers, filter) {
+    comparisonLayers = layers;
+    comparisonFilter = filter;
+    if (!layers.length) {
+      cancelAnimationFrame(comparisonFrame);
+      comparisonFrame = undefined;
+      comparisonCanvas?.remove();
+      comparisonCanvas = comparisonContext = undefined;
+      return;
+    }
+    if (!comparisonCanvas) {
+      const canvas = L.DomUtil.create('canvas', 'kpi-comparison-canvas leaflet-zoom-hide');
+      comparisonContext = canvas.getContext('2d');
+      if (!comparisonContext) throw new Error('This browser cannot draw KPI comparisons.');
+      comparisonCanvas = canvas;
+      canvas.setAttribute('aria-hidden', 'true');
+      comparisonPane.append(canvas);
+    }
+    drawComparisons();
+  }
+  if (!capture) map.on('move zoom zoomend resize rotate', scheduleComparisons);
+  if (!capture) {
+    const pane = map.createPane('marker-path', map.getPane('rotatePane'));
+    pane.style.zIndex = '420';
+    pane.style.pointerEvents = 'none';
+  }
+  function editMarkers(positions, onMove) {
+    markerEditor.clearLayers();
+    if (!positions?.length) return;
+    markerEditor.addTo(map);
+    const latLngs = positions.map(point => L.GeoJSON.coordsToLatLng(point));
+    const line = L.polyline(latLngs, { pane: 'marker-path', color: '#b42318', weight: 2, dashArray: '5 5', interactive: false }).addTo(markerEditor);
+    latLngs.forEach((latLng, index) => {
+      const label = `Marker ${index + 1}`;
+      const marker = L.marker(latLng, {
+        draggable: true, title: label, zIndexOffset: 1500,
+        icon: L.divIcon({ className: 'path-marker', html: String(index + 1), iconSize: [32, 32], iconAnchor: [16, 16] }),
+      }).addTo(markerEditor);
+      const move = next => {
+        if (onMove(index, [next.lng, next.lat])) latLngs[index] = next;
+        marker.setLatLng(latLngs[index]);
+        line.setLatLngs(latLngs);
+      };
+      const icon = marker.getElement();
+      let dragged = latLng;
+      marker.on('drag', () => {
+        // Convert the visible icon position through the current bearing, including on planar maps.
+        const { left, top, width, height } = icon.getBoundingClientRect();
+        const screenPoint = map.mouseEventToContainerPoint({ clientX: left + width / 2, clientY: top + height / 2 });
+        dragged = map.containerPointToLatLng(screenPoint);
+        line.setLatLngs(latLngs.map((point, i) => i === index ? dragged : point));
+      });
+      marker.on('dragend', () => move(dragged));
+      icon.setAttribute('aria-label', label);
+      icon.setAttribute('aria-describedby', 'marker-help');
+      icon.addEventListener('keydown', event => {
+        const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+        if (!direction) return;
+        L.DomEvent.stop(event);
+        const step = event.shiftKey ? 10 : 2;
+        const point = map.latLngToContainerPoint(marker.getLatLng()).add(direction.map(value => value * step));
+        move(map.containerPointToLatLng(point));
+      });
+    });
+  }
   map.createPane('actix-sectors', map.getPane('rotatePane')).style.zIndex = '350';
   const lines = L.layerGroup().addTo(map);
   const lineRenderer = L.svg();
@@ -421,15 +531,19 @@ export function createMapView(element, selector, reportError, capture = false, {
     element.style.setProperty('--plan-opacity', 1 - transparency / 100);
     element.classList.toggle('floor-plan-hidden', hidden === true);
   }
-  const limit = 6000;
   function preview({ type, features }) {
-    if (features.length <= limit) return { type, features };
-    return { type, features: Array.from({ length: limit }, (_, index) => features[Math.floor(index * (features.length - 1) / (limit - 1))]) };
+    return { type, features: previewSamples(features) };
   }
   // Fit the real points in the rotated screen frame; a rotated lat/lng box would leave the view zoomed out.
   function fit(linkedCells = []) {
     map.invalidateSize();
     const points = capture && floorPlan ? [] : [...fitPoints];
+    markerEditor.eachLayer(layer => {
+      if (layer instanceof L.Marker) {
+        const { lng, lat } = layer.getLatLng();
+        points.push([lng, lat]);
+      }
+    });
     let cellPadding = 0;
     for (const site of linkedCells) {
       points.push(site.geometry.coordinates);
@@ -458,7 +572,8 @@ export function createMapView(element, selector, reportError, capture = false, {
     const snap = map.options.zoomSnap || 1;
     const zoom = Math.max(map.getMinZoom(), Math.min(Math.floor(map.getScaleZoom(scale, 0) / snap) * snap, planar ? 10 : floorPlan ? 20 : 16));
     const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-    map.setView(map.unproject([cx * cos + cy * sin, cy * cos - cx * sin], 0), zoom, { animate: capture ? false : undefined });
+    map.setView(map.unproject([cx * cos + cy * sin, cy * cos - cx * sin], 0), zoom,
+      { animate: capture || markerEditor.getLayers().length ? false : undefined });
   }
   function setFloorPlan(plan) {
     if (floorPlan?.plan === plan) return;
@@ -582,7 +697,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     points?.remove();
     points = L.geoJSON(preview(samples), {
       pointToLayer: ({ properties }, latLng) => L.circleMarker(latLng, { radius: sampleRadius, stroke: false, color: outlineColor(properties), weight: 2,
-        fillColor: properties.COLOR, fillOpacity: .92 }),
+        fillColor: properties.COLOR, fillOpacity: sampleOpacity }),
       onEachFeature: (feature, layer) => {
         if (!capture) layer.bindTooltip(() => {
           const label = document.createElement('span');
@@ -609,7 +724,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     bounds = L.latLngBounds([]);
     fitPoints = samples.features.map(({ geometry: { coordinates } }) => coordinates);
     for (const [lon, lat] of fitPoints) bounds.extend([lat, lon]);
-    return Math.min(samples.features.length, limit);
+    return Math.min(samples.features.length, mapPreviewLimit);
   }
   function setSiteOverlay({ sites, sectors }) {
     cells?.remove();
@@ -637,7 +752,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     drawLinks();
     return visibleSites.features.length;
   }
-  function render({ samples, sites, categoryLegend, thresholdLegend, valueLegend, sectors }, showSites, preserveSelection) {
+  function render({ samples, sites, categoryLegend, thresholdLegend, valueLegend, sectors }, showSites, preserveSelection, keepViewport = false) {
     if (preserveSelection) clearLayers();
     else clear();
     showActix = showSites;
@@ -651,12 +766,12 @@ export function createMapView(element, selector, reportError, capture = false, {
       selectedOutline.setStyle({ color: outlineColor(selected.properties) });
       selectedPopup.setContent(samplePopup(selected.properties));
       drawLinks();
-    } else {
+    } else if (!keepViewport) {
       fit();
     }
     return { plotted, sitesPlotted };
   }
-  return { render, setBasemap, setSiteStyle, setPlanStyle, planIsBasemap, setFloorPlan, setBearing(degrees) {
+  return { render, editMarkers, setComparisons, drawComparisons, setBasemap, setSiteStyle, setPlanStyle, planIsBasemap, setFloorPlan, setBearing(degrees) {
     if (setBearing(degrees)) quiet = true;
   }, getBearing: () => normalBearing(map.getBearing()),
     alignToFloorPlan, planar, fit, clear, selectSample, setSiteOverlay, setSamples(samples) {
@@ -665,6 +780,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     placeLabels();
     return plotted;
   }, destroy: () => {
+    setComparisons([]);
     clearTimeout(announceTimer);
     tileGeneration++;
     for (const timer of tileRetries) clearTimeout(timer);

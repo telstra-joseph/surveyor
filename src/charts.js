@@ -173,16 +173,17 @@ export function legend(title, items) {
 
 export const dropSeriesLegend = items => items.some(({ data }) => data.length) ? [dropLegendEntry] : [];
 
-export function legendImage(title, items) {
+export function legendImage(title, items, showTitle = false) {
   const columns = items.length > 4 ? 2 : 1;
-  const marks = [];
+  const offset = showTitle ? 30 : 0;
+  const marks = showTitle ? [{ kind: 'text', value: title, x: 14, y: 16, size: 16, align: 'left', color: theme.ink }] : [];
   items.forEach(({ color, label, shape }, index) => {
     const x = 14 + (index % columns) * (900 / columns);
-    const y = 16 + Math.floor(index / columns) * 29;
+    const y = offset + 16 + Math.floor(index / columns) * 29;
     marks.push({ kind: shape === 'circle' ? 'dot' : 'rect', x, y: y - 6, w: 12, h: 12, color });
     marks.push({ kind: 'text', value: shorten(label, columns === 1 ? 100 : 48), x: x + 23, y, size: 15, align: 'left', color: theme.ink });
   });
-  return { title: `${title} — legend`, width: 900, height: Math.ceil(items.length / columns) * 29 + 4, marks };
+  return { title: `${title} — legend`, width: 900, height: offset + Math.ceil(items.length / columns) * 29 + 4, marks };
 }
 
 export const escapeMarkup = value => String(value).replace(/[&<>"']/g, char => ({

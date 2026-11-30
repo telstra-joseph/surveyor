@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { affineTransform, createPlan, parseMrk, parseTab, positionSurvey, spreadAlongPath } from '../src/indoor.js';
+import { affineTransform, createPlan, outdoorMarkers, parseMrk, parseTab, positionSurvey, spreadAlongPath } from '../src/indoor.js';
 
 const tab = (points, coordSys, units) => `!table
 Definition Table
@@ -88,4 +88,16 @@ test('positions every workbook row along markers, or falls back to workbook posi
   const geo = positionSurvey(survey, createPlan({ id: 'g', tab: parseTab(rotated), width: 1000, height: 800 }));
   assert.deepEqual([1, 2, 3].map(row => geo.geography[row].coords), [null, [151.2071, -33.8625], null]);
   assert.equal(geo.metrics[0].geoCount, 1);
+});
+
+test('outdoor marker files require geographic coordinates and reposition rows after edits', () => {
+  const markers = outdoorMarkers(mrk('latlon', [[151, -33], [153, -33]]));
+  const original = positionSurvey(survey, { markers });
+  const moved = positionSurvey(survey, { markers: [markers[0], [153, -31]] });
+  assert.deepEqual(original.geography[2].coords, [152, -33]);
+  assert.deepEqual(moved.geography[2].coords, [152, -32]);
+  assert.deepEqual(survey.geography[2].coords, [151.2071, -33.8625]);
+  assert.throws(() => outdoorMarkers(mrk('metric', [[10, 5]])), /longitude and latitude/);
+  assert.throws(() => outdoorMarkers(mrk('latlon', [[151, -95]])), /longitude and latitude/);
+  assert.throws(() => outdoorMarkers(mrk('latlon', [])), /no usable markers/);
 });

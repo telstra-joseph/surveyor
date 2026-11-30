@@ -11,8 +11,9 @@ import { parseWorkspace, validateWorkspace, workspaceSnapshot } from './workspac
 import { captureReportMaps } from './report-maps.js';
 import { reportOptions } from './report-options.js';
 import { sortableList } from './sortable-list.js';
-import { mapWorkbook } from './geo.js';
-import { positionSurvey } from './indoor.js';
+import { mapWorkbook, validCoordinates } from './geo.js';
+import { outdoorMarkers, positionSurvey } from './indoor.js';
+import { comparisonOffset, sampleIdentity } from './map-comparison.js';
 
 const $ = id => document.getElementById(id);
 const themeSwitch = $('theme-switch');
@@ -69,6 +70,9 @@ let plans = [];
 let mapView;
 let basemapReady = false;
 let mapSequence = 0;
+const chosenComparisons = new Set();
+const customComparisonOffsets = new Map();
+let comparisonRequest;
 // Chosen map orientation: floor plans keep their own bearing; outdoor maps share this one.
 let outdoorBearing = 0;
 let mapPlan;
@@ -92,14 +96,14 @@ const gisRequest = (data, signal) => workerRequest(new Worker(new URL('./gis.wor
 const planRequest = data => workerRequest(new Worker(new URL('./plan.worker.js', import.meta.url), { type: 'module' }), data);
 const planFor = survey => survey && plans.find(plan => plan.id === survey.planId);
 const positioned = new WeakMap();
-// Surveys as they are plotted: rows assigned to a floor plan are repositioned onto it.
+// Keep original workbook locations so removing a path restores them.
 function viewSurvey(survey) {
-  const plan = planFor(survey);
-  if (!plan) return survey;
+  const path = planFor(survey) || survey.outdoorPath;
+  if (!path) return survey;
   const cached = positioned.get(survey);
-  if (cached?.plan === plan) return cached.survey;
-  const result = positionSurvey(survey, plan);
-  positioned.set(survey, { plan, survey: result });
+  if (cached?.path === path && cached.markers === path.markers) return cached.survey;
+  const result = positionSurvey(survey, path);
+  positioned.set(survey, { path, markers: path.markers, survey: result });
   return result;
 }
 const viewSurveys = () => surveys.map(viewSurvey);
@@ -201,6 +205,7 @@ function applyLegendFilter(entry, button) {
   $('legend-show-all').setAttribute('aria-pressed', String(!entry));
   const count = active.visibleSamples.features.length;
   const plotted = mapView.setSamples(active.visibleSamples);
+  drawComparisonLayers();
   if (detectedOnly()) refreshSiteOverlay();
   if (active.map.pciRat) {
     const cells = entry && $('show-sites').checked ? linkedPciCells(active.map, active.visibleSamples) : [];
@@ -266,6 +271,9 @@ function controls() {
   $('clear').disabled = importing || reporting || !surveys.length;
   $('clear').hidden = !surveys.length;
   for (const control of $('source-list').querySelectorAll('button, select')) control.disabled = importing || reporting;
+  updateMarkerUpload();
+  $('edit-markers').disabled = importing || reporting;
+  if ((importing || reporting) && editingMarkers) stopMarkerEditing();
 }
 
 function filename(value) {
@@ -391,7 +399,10 @@ function renderChart(preserveSelection = false) {
   else renderLegend('Legend', items.map(({ tag, name, color }) => ({ label: `${tag} ${name}`, color })));
   renderPagination();
   $('map-panel').hidden = !isMap;
-  if (isMap) renderMap(preserveSelection);
+  if (isMap) {
+    renderComparisonChoices();
+    renderMap(preserveSelection);
+  }
   else resetMap();
   if (mode === 'statistics') $('data-details').open = true;
   renderTable();
@@ -412,6 +423,8 @@ function renderPagination() {
 
 function resetMap() {
   mapSequence++;
+  clearComparisons();
+  stopMarkerEditing();
   basemapReady = false;
   $('site-controls').hidden = true;
   mapView?.setBasemap('local');
@@ -427,8 +440,9 @@ function setMapImageActions(disabled) {
   for (const id of ['export-chart', 'copy-plot', 'export-legend', 'export-both']) $(id).disabled = disabled;
 }
 
-async function renderMap(preserveSelection = false) {
+async function renderMap(preserveSelection = false, keepViewport = false) {
   const request = ++mapSequence;
+  clearComparisons();
   page = 0;
   delete active.map;
   delete active.visibleSamples;
@@ -470,7 +484,8 @@ async function renderMap(preserveSelection = false) {
   mapView.setPlanStyle({ transparency: plan?.transparency, hidden: plan?.hidden });
   mapView.setBearing(plan ? plan.bearing || 0 : outdoorBearing);
   updatePlanControls();
-  if (!preserveSelection || !mapView.selectedDevice()) mapView.clear();
+  if (!keepViewport) syncMarkerEditor();
+  if (!keepViewport && (!preserveSelection || !mapView.selectedDevice())) mapView.clear();
   sourceStatus('map-status', 'Preparing map…');
   try {
     const { views } = active;
@@ -490,7 +505,7 @@ async function renderMap(preserveSelection = false) {
     }
     active.pages = Math.max(1, Math.ceil(map.samples.features.length / 100));
     const { plotted, sitesPlotted } = mapView.render({ ...map, ...active.siteOverlay },
-      $('show-sites').checked, preserveSelection);
+      $('show-sites').checked, preserveSelection, keepViewport);
     const count = map.samples.features.length, siteCount = map.sites.features.length;
     basemapReady ||= Boolean(count || plan);
     mapView.setBasemap(basemapReady ? chosenBasemap : 'local');
@@ -504,10 +519,283 @@ async function renderMap(preserveSelection = false) {
     if (planar) for (const id of ['download-kml', 'download-shp', 'basemap']) $(id).disabled = true;
     renderPagination();
     renderTable();
+    void renderComparisons();
   } catch (error) {
     if (request === mapSequence) sourceStatus('map-status', `Map could not be prepared: ${error.message}`, true);
   }
 }
+
+function comparisonJobs() {
+  return keys.filter(key => key !== active.key).flatMap(key => {
+    const items = active.items.filter(({ index }) => {
+      const view = active.views[index];
+      const metric = view.metrics.find(metric => metric.key === key);
+      return metric && hasMappedSamples(view, metric);
+    }).map(({ index, tag, color, name }) => ({ index, tag, color, name }));
+    return items.length ? [{ key, items }] : [];
+  });
+}
+
+function renderComparisonChoices() {
+  const jobs = comparisonJobs();
+  $('kpi-comparison').hidden = !jobs.length;
+  $('kpi-comparison-options').replaceChildren(...jobs.map(({ key }) => {
+    const choice = document.createElement('div');
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    const name = metricName(key);
+    label.className = 'checkbox-label';
+    box.type = 'checkbox';
+    box.value = key;
+    box.checked = chosenComparisons.has(key);
+    label.append(box, name);
+    const controls = document.createElement('div');
+    controls.className = 'kpi-comparison-offsets';
+    controls.setAttribute('role', 'group');
+    controls.setAttribute('aria-label', `${name} offsets`);
+    for (const [axis, direction] of ['X', 'Y'].entries()) {
+      const field = document.createElement('label');
+      const input = document.createElement('input');
+      field.textContent = `${direction} offset (px)`;
+      input.type = 'number';
+      input.required = true;
+      input.addEventListener('input', () => {
+        if (!input.validity.valid) return;
+        const index = [...$('kpi-comparison-options').querySelectorAll('input:checked')].indexOf(box);
+        const offset = [...offsetForComparison(key, index)];
+        offset[axis] = input.valueAsNumber;
+        customComparisonOffsets.set(key, offset);
+        drawComparisonLayers();
+      });
+      input.addEventListener('change', () => input.reportValidity());
+      field.append(input);
+      controls.append(field);
+    }
+    choice.append(label, controls);
+    return choice;
+  }));
+  updateComparisonControls();
+}
+
+function offsetForComparison(key, index) {
+  return customComparisonOffsets.get(key) ?? comparisonOffset(index);
+}
+
+function updateComparisonControls() {
+  let count = 0;
+  for (const choice of $('kpi-comparison-options').children) {
+    const box = choice.querySelector('input[type="checkbox"]');
+    const controls = choice.querySelector('.kpi-comparison-offsets');
+    controls.hidden = !box.checked;
+    if (!box.checked) continue;
+    const [x, y] = offsetForComparison(box.value, count++);
+    const [xInput, yInput] = controls.querySelectorAll('input');
+    xInput.value = x;
+    yInput.value = y;
+  }
+  $('kpi-comparison-count').textContent = count ? `(${count})` : '';
+}
+
+function clearComparisons() {
+  comparisonRequest?.abort();
+  comparisonRequest = undefined;
+  if (active?.comparisons) {
+    delete active.comparisons;
+    $('legend-title').textContent = active.legend.title;
+    $('legend-title').hidden = active.legend.title === 'KPI thresholds';
+  }
+  mapView?.setComparisons([]);
+  $('kpi-comparison-legends').replaceChildren();
+  $('kpi-comparison-legends').hidden = true;
+  $('kpi-comparison-status').hidden = true;
+  $('kpi-comparison-status').textContent = '';
+}
+
+function drawComparisonLayers() {
+  if (!active?.comparisons?.length) return;
+  const filter = active.isolated
+    ? new Set(active.visibleSamples.features.map(({ properties }) => sampleIdentity(properties))) : undefined;
+  mapView.setComparisons(active.comparisons.map(({ key, points }, index) => ({
+    points, offset: offsetForComparison(key, index),
+  })), filter);
+}
+
+async function renderComparisons() {
+  clearComparisons();
+  if (!active?.map) return;
+  const jobs = comparisonJobs().filter(({ key }) => chosenComparisons.has(key));
+  if (!jobs.length) {
+    setMapImageActions(!active.map.samples.features.length);
+    return;
+  }
+  const controller = comparisonRequest = new AbortController();
+  const status = $('kpi-comparison-status');
+  status.hidden = false;
+  status.textContent = 'Preparing KPI comparisons…';
+  setMapImageActions(true);
+  try {
+    const { comparisons } = await gisRequest({
+      type: 'comparisons', snapshots: mapPlan?.planar ? [] : snapshots,
+      jobs: jobs.map(({ key, items }) => ({
+        key, items, workbooks: items.map(({ index, tag, color }) => mapWorkbook(active.views[index], key, tag, color)),
+      })),
+    }, controller.signal);
+    if (comparisonRequest !== controller) return;
+    active.comparisons = comparisons;
+    drawComparisonLayers();
+    $('legend-title').textContent = `Primary · ${active.title}`;
+    $('legend-title').hidden = false;
+    const container = $('kpi-comparison-legends');
+    container.hidden = false;
+    container.replaceChildren(...comparisons.map(({ name, entries, count, points }, index) => {
+      const section = document.createElement('section');
+      const heading = document.createElement('h4');
+      heading.textContent = `${index + 1} · ${name}`;
+      section.append(heading);
+      if (entries.length) {
+        const ul = document.createElement('ul');
+        renderSwatches(ul, entries);
+        section.append(ul);
+      }
+      if (!count || count > points.length) {
+        const note = document.createElement('p');
+        note.textContent = count ? `Showing up to ${format(points.length)} of ${format(count)} samples.` : 'No mapped points.';
+        section.append(note);
+      }
+      return section;
+    }));
+    status.textContent = `${comparisons.length} additional ${comparisons.length === 1 ? 'KPI' : 'KPIs'} shown.`;
+  } catch (error) {
+    if (comparisonRequest !== controller) return;
+    clearComparisons();
+    status.hidden = false;
+    status.textContent = `KPI comparison failed: ${error.message}`;
+    setMapImageActions(!active.map.samples.features.length);
+  } finally {
+    if (comparisonRequest === controller) {
+      comparisonRequest = undefined;
+      setMapImageActions(!active.map.samples.features.length);
+    }
+  }
+}
+
+$('kpi-comparison-options').addEventListener('change', ({ target }) => {
+  if (!target.matches('input[type="checkbox"]')) return;
+  if (target.checked) chosenComparisons.add(target.value);
+  else chosenComparisons.delete(target.value);
+  updateComparisonControls();
+  void renderComparisons();
+});
+
+let editingMarkers = false;
+let markerPaths = [];
+function stopMarkerEditing() {
+  const wasEditing = editingMarkers;
+  editingMarkers = false;
+  $('edit-markers').setAttribute('aria-pressed', 'false');
+  $('marker-editor').hidden = true;
+  $('marker-status').textContent = '';
+  if (wasEditing) mapView?.editMarkers();
+}
+
+function syncMarkerEditor() {
+  const selected = markerPaths[$('marker-path').selectedIndex]?.path;
+  markerPaths = mapPlan ? [{ path: mapPlan, name: mapPlan.name }] : active.items.flatMap(({ index }) => {
+    const { sourceIndex } = active.views[index];
+    const survey = surveys[sourceIndex];
+    return survey.outdoorPath ? [{ path: survey.outdoorPath, name: `S${sourceIndex + 1} ${survey.filename}` }] : [];
+  });
+  markerPaths = markerPaths.filter(({ path }) => path.markers.length);
+  $('edit-markers').hidden = !markerPaths.length;
+  if (!markerPaths.length) stopMarkerEditing();
+  $('marker-path').replaceChildren(...markerPaths.map(({ name }) => new Option(name)));
+  if (selected) $('marker-path').selectedIndex = Math.max(0, markerPaths.findIndex(({ path }) => path === selected));
+  if (editingMarkers) showMarkerPath();
+}
+
+function showMarkerPath() {
+  const { path } = markerPaths[$('marker-path').selectedIndex];
+  mapView.editMarkers(path.markers, (index, point) => {
+    if (!editingMarkers || importing || reporting) return false;
+    if (!point.every(Number.isFinite) || (!path.planar && !validCoordinates(...point))) {
+      $('marker-status').textContent = 'Marker not moved: drop it within the map’s coordinate range.';
+      return false;
+    }
+    path.markers = path.markers.map((marker, i) => i === index ? point : marker);
+    active.views = explorerViews();
+    void renderMap(false, true);
+    persistIfKept();
+    $('marker-status').textContent = `Marker ${index + 1} moved; survey points repositioned.`;
+    return true;
+  });
+}
+
+$('edit-markers').addEventListener('click', () => {
+  if (editingMarkers) {
+    stopMarkerEditing();
+  } else {
+    editingMarkers = true;
+    $('edit-markers').setAttribute('aria-pressed', 'true');
+    $('marker-editor').hidden = false;
+    showMarkerPath();
+    mapView.fit();
+  }
+});
+$('marker-path').addEventListener('change', () => {
+  showMarkerPath();
+  mapView.fit();
+});
+
+let markerWorkbook;
+let readingMarkers = false;
+function updateMarkerUpload() {
+  const targets = surveys.filter(survey => !planFor(survey));
+  if (!targets.includes(markerWorkbook)) markerWorkbook = targets[0];
+  const select = $('marker-workbook');
+  select.replaceChildren(...targets.map(survey => new Option(`S${surveys.indexOf(survey) + 1} ${survey.filename}`)));
+  select.selectedIndex = targets.indexOf(markerWorkbook);
+  const blocked = restoring || importing || reporting || readingMarkers;
+  select.disabled = blocked || !targets.length;
+  $('marker-file').disabled = blocked || !markerWorkbook;
+  $('remove-marker-file').disabled = blocked;
+  $('remove-marker-file').hidden = !markerWorkbook?.outdoorPath;
+  $('marker-file-status').textContent = !markerWorkbook ? 'No workbook without a floor plan is available.'
+    : markerWorkbook.outdoorPath ? `Attached: ${markerWorkbook.outdoorPath.filename}` : '';
+}
+
+$('marker-workbook').addEventListener('change', event => {
+  markerWorkbook = surveys.filter(survey => !planFor(survey))[event.target.selectedIndex];
+  updateMarkerUpload();
+});
+$('marker-file').addEventListener('change', async event => {
+  const [file] = event.target.files;
+  event.target.value = '';
+  if (!file || !markerWorkbook) return;
+  const survey = markerWorkbook;
+  readingMarkers = true;
+  updateMarkerUpload();
+  let error;
+  try {
+    if (!/\.mrk$/i.test(file.name)) throw new Error('Select a .mrk marker file.');
+    const markers = outdoorMarkers(await file.text());
+    if (!surveys.includes(survey) || planFor(survey)) throw new Error('The workbook is no longer available for an outdoor marker path.');
+    survey.outdoorPath = { filename: file.name, markers };
+    renderSurvey(true, false);
+    persistIfKept();
+  } catch (cause) {
+    error = cause.message;
+  } finally {
+    readingMarkers = false;
+    updateMarkerUpload();
+    if (error) $('marker-file-status').textContent = error;
+  }
+});
+$('remove-marker-file').addEventListener('click', () => {
+  delete markerWorkbook.outdoorPath;
+  renderSurvey(false, false);
+  persistIfKept();
+  $('marker-file').focus();
+});
 
 function renderGroups(preserveSelection = false, preferredGroup = 0) {
   const groups = groupDatasets(datasets(explorerViews(), $('metric').value, $('mode').value));
@@ -791,7 +1079,9 @@ $('image-format').addEventListener('change', updateImageLabels);
 
 const asImage = model => ({ width: model.width, height: model.height, svg: toSvg(model) });
 function currentPlotImage() {
-  return active.mode === 'map' ? mapImage($('survey-map'), `${active.title} — Map plot`) : asImage(active.plot);
+  if (active.mode !== 'map') return asImage(active.plot);
+  const comparisonBounds = mapView.drawComparisons();
+  return mapImage($('survey-map'), `${active.title} — Map plot`, false, { comparisonBounds });
 }
 
 async function exportImage(kind) {
@@ -804,8 +1094,13 @@ async function exportImage(kind) {
     if (kind === 'plot') svg = currentPlotImage().svg;
     else {
       const usePointLegend = active.mode === 'map' || (active.key === callDropKey && active.mode === 'series');
-      const key = asImage(usePointLegend ? legendImage(active.legend.title, active.legend.entries) : legend(active.title, active.items));
-      const legends = [key, ...sectorLegend().map(({ rat, entries }) => asImage(legendImage(`Actix sector legend — ${rat}`, entries)))];
+      const comparisons = active.comparisons ?? [];
+      const key = asImage(usePointLegend
+        ? legendImage(comparisons.length ? `Primary · ${active.title}` : active.legend.title, active.legend.entries, Boolean(comparisons.length))
+        : legend(active.title, active.items));
+      const legends = [key,
+        ...comparisons.map(({ name, entries }, index) => asImage(legendImage(`${index + 1} · ${name}`, entries, true))),
+        ...sectorLegend().map(({ rat, entries }) => asImage(legendImage(`Actix sector legend — ${rat}`, entries)))];
       svg = kind === 'both' ? stackImages(`${active.title} — plot and legend`, currentPlotImage(), ...legends)
         : legends.length > 1 ? stackImages(`${active.title} — legends`, ...legends) : key.svg;
     }
