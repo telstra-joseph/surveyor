@@ -330,7 +330,9 @@ export function createMapView(element, selector, reportError, capture = false, {
     cancelAnimationFrame(comparisonFrame);
     comparisonFrame = undefined;
     if (!comparisonCanvas) return;
-    L.DomUtil.setPosition(comparisonCanvas, map.containerPointToLayerPoint([0, 0]));
+    // The canvas is in the upright pane, not the rotated layer returned by containerPointToLayerPoint.
+    const origin = map.rotatedPointToMapPanePoint(map.containerPointToLayerPoint([0, 0]));
+    L.DomUtil.setPosition(comparisonCanvas, origin);
     const { x: width, y: height } = map.getSize();
     const ratio = window.devicePixelRatio || 1;
     const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(height * ratio);

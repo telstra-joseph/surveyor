@@ -546,12 +546,15 @@ function renderComparisonChoices() {
     kpi.scope = 'row';
     const label = document.createElement('label');
     const box = document.createElement('input');
+    const text = document.createElement('span');
     const name = metricName(key);
     label.className = 'checkbox-label';
+    label.title = name;
     box.type = 'checkbox';
     box.value = key;
     box.checked = chosenComparisons.has(key);
-    label.append(box, name);
+    text.textContent = name;
+    label.append(box, text);
     const controls = document.createElement('div');
     controls.className = 'kpi-comparison-offsets';
     controls.setAttribute('role', 'group');
@@ -849,7 +852,7 @@ const rowSurvey = new WeakMap();
 function updateWorkbookRow(row, index) {
   const survey = rowSurvey.get(row);
   const tag = `S${index + 1}`;
-  const name = row.querySelector('.workbook-name');
+  const name = row.querySelector('.workbook-description');
   const number = document.createElement('strong');
   number.textContent = tag;
   name.replaceChildren(number, ` ${deviceName(survey)} · ${survey.filename} · ${format(survey.rows)} series rows`);
@@ -859,13 +862,22 @@ function updateWorkbookRow(row, index) {
   if (planLabel) planLabel.textContent = `Floor plan for ${tag}`;
 }
 
-const workbookSort = sortableList($('source-list'), (row, rows) => {
+const workbookSort = sortableList($('source-list'), (row, rows, group) => {
   surveys = rows.map(item => rowSurvey.get(item));
   rows.forEach(updateWorkbookRow);
   renderSurvey(false, false);
-  sourceStatus('status', `${rowSurvey.get(row).filename} moved to S${rows.indexOf(row) + 1}.`);
+  const first = rows.indexOf(group[0]) + 1;
+  sourceStatus('status', group.length > 1
+    ? `Moved ${group.length} workbooks to S${first}–S${first + group.length - 1}.`
+    : `${rowSurvey.get(row).filename} moved to S${first}.`);
   persistIfKept();
-}, { scroll: document.scrollingElement, blocked: () => importing || reporting });
+}, {
+  scroll: document.scrollingElement,
+  blocked: () => importing || reporting,
+  groupFor: row => row.querySelector('[data-sort-select]')?.checked
+    ? [...row.parentElement.children].filter(item => item.querySelector('[data-sort-select]')?.checked)
+    : [row],
+});
 
 function renderWorkbookList() {
   workbookSort.cancel();
@@ -873,9 +885,11 @@ function renderWorkbookList() {
   $('source-list').replaceChildren(...surveys.map((survey, index) => {
     const item = document.createElement('li');
     const label = document.createElement('span');
+    const description = document.createElement('span');
     const button = document.createElement('button');
     rowSurvey.set(item, survey);
     label.className = 'workbook-name';
+    description.className = 'workbook-description';
     if (surveys.length > 1) {
       const handle = document.createElement('button');
       handle.type = 'button';
@@ -886,7 +900,14 @@ function renderWorkbookList() {
       glyph.textContent = '\u22ee\u22ee';
       handle.append(glyph);
       item.append(handle);
-    }
+      const selection = document.createElement('label');
+      const checkbox = document.createElement('input');
+      selection.className = 'checkbox-label';
+      checkbox.type = 'checkbox';
+      checkbox.dataset.sortSelect = '';
+      selection.append(checkbox, description);
+      label.append(selection);
+    } else label.append(description);
     button.type = 'button';
     button.className = 'danger-action';
     button.dataset.remove = '';
