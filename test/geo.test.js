@@ -14,11 +14,12 @@ const lte = `SiteID,Latitude,Longitude,Sector_ID,DL_EARFCN,PCI,ECI,Cell_Name
 far,-35,153,B,1725,8,987,Far LTE
 near,-32.8,151.6,A,1725,8,123,`;
 
-test('default comparison slots run rightward while clearing the primary outline and adjacent markers', () => {
+test('default comparison slots run rightward and clear nearby primary markers', () => {
   const slots = Array.from({ length: 25 }, (_, index) => comparisonOffset(index));
   const [firstX, firstY] = slots[0];
   assert.equal(firstX, 0);
-  assert.ok(-sampleRadius - sampleOutlineWeight / 2 - (firstY + sampleRadius) >= 2);
+  const nearbyPrimaryTop = -12 - sampleRadius - sampleOutlineWeight / 2;
+  assert.ok(nearbyPrimaryTop - (firstY + sampleRadius) >= 2);
   for (const [index, [x, y]] of slots.slice(1).entries()) {
     assert.equal(y, firstY);
     assert.ok((x - sampleRadius) - (slots[index][0] + sampleRadius) >= 2);

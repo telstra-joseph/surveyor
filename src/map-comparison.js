@@ -16,7 +16,7 @@ export function previewSamples(features) {
 export function comparisonOffset(index) {
   const gap = 2;
   const step = 2 * sampleRadius + gap;
-  return [step * index, -Math.ceil(step + sampleOutlineWeight / 2)];
+  return [step * index, -Math.ceil(2 * step + sampleOutlineWeight / 2)];
 }
 
 export function sampleIdentity({ DEVICE, LOG_ROW }) {
