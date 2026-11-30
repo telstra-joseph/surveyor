@@ -587,7 +587,7 @@ function renderComparisonChoices() {
 }
 
 function offsetForComparison(key, index) {
-  return customComparisonOffsets.get(key) ?? mapView?.defaultComparisonOffset(index);
+  return customComparisonOffsets.get(key) ?? mapView?.comparisonOffsetAt(index);
 }
 
 function updateComparisonControls() {

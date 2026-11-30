@@ -4,7 +4,7 @@ import ExcelJS from 'exceljs';
 import { closestSnapshot, mapFeatures, mapWorkbook, parseActix, radioFields } from '../src/geo.js';
 import { makeKml, makeShapefile } from '../src/gis-export.js';
 import { callDropKey, datasets, legendImage, toSvg } from '../src/charts.js';
-import { comparisonOffset, mapComparison, sampleRadius } from '../src/map-comparison.js';
+import { comparisonOffsets, mapComparison, sampleRadius } from '../src/map-comparison.js';
 import { mapLegendExportEntry, mapLegendFilter, mapPointLegend } from '../src/map-colors.js';
 import { applyMapThresholds } from '../src/map-thresholds.js';
 import { detectedCellOverlay, mapSectors, sectorLegendGroups } from '../src/sector-style.js';
@@ -18,23 +18,36 @@ test('default comparison offsets grow with the survey footprint and keep success
   const view = { viewWidth: 450, viewHeight: 300 };
   const compact = { ...view, width: 40, height: 24 };
   const larger = { ...view, width: 80, height: 64 };
-  const slots = Array.from({ length: 25 }, (_, index) => comparisonOffset(index, larger));
+  const layer = { extent: { left: 0, right: larger.width } };
+  const slots = comparisonOffsets([layer, layer, layer], larger);
   const [firstX, firstY] = slots[0];
-  const [compactX, compactY] = comparisonOffset(0, compact);
+  const [[compactX, compactY]] = comparisonOffsets([layer], compact);
   assert.ok(firstX > compactX && firstY < compactY);
   assert.ok(firstX - larger.width >= 2 * sampleRadius);
   for (const [index, [x, y]] of slots.slice(1).entries()) {
     assert.equal(y, firstY);
-    assert.ok((x - sampleRadius) - (slots[index][0] + sampleRadius) >= 2);
+    assert.ok((x - sampleRadius) - (slots[index][0] + layer.extent.right + sampleRadius) >= 2);
   }
 });
 
 test('default comparison offsets are bounded on narrow views and separate single-point datasets', () => {
   const view = { viewWidth: 90, viewHeight: 80 };
-  const [x, y] = comparisonOffset(0, { ...view, width: 900, height: 800 });
+  const [[x, y]] = comparisonOffsets([{}], { ...view, width: 900, height: 800 });
   assert.ok(x <= view.viewWidth / 3 && -y <= view.viewHeight / 4);
-  const single = comparisonOffset(0, { ...view, width: 0, height: 0 });
+  const [single] = comparisonOffsets([{}], { ...view, width: 0, height: 0 });
   assert.ok(Math.hypot(...single) > 2 * sampleRadius);
+});
+
+test('automatic comparison positions follow the last plotted layer even after a manual move', () => {
+  const view = { width: 90, height: 30, viewWidth: 450, viewHeight: 300 };
+  const manual = { offset: [30, -40], extent: { left: 0, right: 90 } };
+  const next = { extent: { left: 20, right: 45 } };
+  const last = { extent: { left: 5, right: 25 } };
+  const [, , second, third] = comparisonOffsets([manual, { offset: [0, 0] }, next, last], view);
+  assert.equal(second[1], manual.offset[1]);
+  assert.equal(third[1], second[1]);
+  assert.ok(second[0] + next.extent.left - (manual.offset[0] + manual.extent.right) >= 2 * sampleRadius);
+  assert.ok(third[0] + last.extent.left - (second[0] + next.extent.right) >= 2 * sampleRadius);
 });
 
 test('comparison layers retain workbook row identities, coordinates and displayed values', () => {
