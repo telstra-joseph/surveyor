@@ -1138,10 +1138,11 @@ function renderExplorerWorkbooks() {
       renderExplorer(false);
     });
     const text = document.createElement('span');
-    const tag = document.createElement('strong');
-    tag.textContent = `S${index + 1}`;
-    text.append(tag, ` ${deviceName(survey)} · ${survey.filename}`);
-    label.append(choice, text);
+    const position = document.createElement('strong');
+    position.textContent = index + 1;
+    text.textContent = `${deviceName(survey)} · ${survey.filename}`;
+    label.title = text.textContent;
+    label.append(choice, position, text);
     return label;
   }));
   updateExplorerWorkbooks();

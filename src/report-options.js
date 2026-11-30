@@ -7,7 +7,7 @@ const steps = ['Choose workbooks', 'Choose KPIs', 'Customise PowerPoint', 'Arran
 const kpiOrderStorageKey = 'surveyor-report-kpi-order';
 const checkbox = (value, label, checked, number = '') => `<label class="checkbox-label">
   <input type="checkbox" value="${escapeMarkup(String(value))}" ${checked ? 'checked' : ''}>
-  <span>${number ? `<strong>${number}</strong> · ` : ''}${escapeMarkup(label)}</span></label>`;
+  ${number ? `<strong>${number}</strong>` : ''}<span>${escapeMarkup(label)}</span></label>`;
 const moveArrow = down => `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
   <path ${down ? 'transform="rotate(180 12 12)"' : ''} d="M5 3h14M12 21V7m-5 5 5-5 5 5" fill="none"
     stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -87,7 +87,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
   };
   const editableKeys = () => [...new Set(metrics().filter(metric =>
     !excludedKeys.has(metric.key) && metric.geoCount && thresholdProfile(metric.key)).map(metric => metric.key))];
-  const workbookName = i => `S${i + 1} · ${surveys[i].filename}`;
+  const workbookName = i => `workbook ${i + 1}: ${surveys[i].filename}`;
   const hasFloorPlans = () => order.some(i => surveys[i].planId != null);
   const floors = () => {
     const groups = groupReportFloors(surveys, order);
@@ -135,7 +135,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
     const custom = floorSections && !hasFloorPlans();
     const items = floorSections ? floors().map(floor => ({
       name: floorName(floor), description: `${floor.workbookIndexes.length} ${floor.workbookIndexes.length === 1 ? 'workbook' : 'workbooks'}`,
-    })) : order.map(id => ({ name: workbookName(id), number: `S${id + 1}`, filename: surveys[id].filename }));
+    })) : order.map(id => ({ name: workbookName(id), number: id + 1, filename: surveys[id].filename }));
     content.innerHTML = `<label>PowerPoint layout
       <select id="report-layout">
         <option value="sections"${floorSections ? ' selected' : ''}>${hasFloorPlans() ? 'One section per floor plan' : 'User-defined custom'}</option>
@@ -159,7 +159,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
           aria-label="Remove section ${id}">Remove</button>` : ''}
       </li>`).join('')}</ol>
       <p>Assign each workbook to a section. Empty sections are skipped.</p>
-      ${order.map(workbook => `<label>${escapeMarkup(workbookName(workbook))}
+      ${order.map(workbook => `<label><strong>${workbook + 1}</strong> · ${escapeMarkup(surveys[workbook].filename)}
         <select data-workbook-section="${workbook}">${customSections.map(section => `<option value="${section.id}"
           ${section.id === (customAssignments.get(workbook) ?? fallback) ? 'selected' : ''}>${escapeMarkup(customTitle(section))}</option>`).join('')}</select>
       </label>`).join('')}`;
@@ -173,7 +173,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
       ${step === 1 ? '<button type="button" data-save-kpi-layout>Save as default layout</button>' : ''}
     </div>${step === 0
       ? `<div class="report-choices" role="group" aria-label="Workbooks">${surveys.map((_, i) =>
-        checkbox(i, surveys[i].filename, selected.has(i), `S${i + 1}`)).join('')}</div>`
+        checkbox(i, surveys[i].filename, selected.has(i), i + 1)).join('')}</div>`
       : `<p id="report-kpi-order-hint">Hold the left mouse button and drag across KPI rows, or use their Move checkboxes. Drag a selected handle or use its Up and Down arrow keys to move the group. The checkboxes next to KPI names still control what goes into the report.</p>
         <ol class="report-order report-kpi-order sortable-list" aria-label="KPIs" aria-describedby="report-kpi-order-hint">${keys.map(key => {
           const name = reportMetricName(key);
