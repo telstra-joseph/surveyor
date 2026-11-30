@@ -902,6 +902,7 @@ function renderWorkbookList() {
       select.add(new Option('No floor plan', ''));
       for (const plan of plans) {
         const option = new Option('', plan.id);
+        option.setAttribute('aria-label', `Floor plan: ${plan.name}`);
         const name = document.createElement('strong');
         name.textContent = plan.name;
         option.append('Floor plan: ', name);
@@ -1314,11 +1315,12 @@ function planFits(survey, plan) {
 
 // Places workbooks without a floor plan on a matching plan: same log name as the MRK first, then by location.
 function assignPlans(targets, candidates) {
+  const automatic = candidates.filter(plan => !plan.markerVariant);
   let placed = 0;
   for (const survey of targets) {
-    if (planFor(survey) || !candidates.length) continue;
-    const named = candidates.find(plan => plan.markerFile && baseName(plan.markerFile) === baseName(survey.filename) && planFits(survey, plan));
-    const plan = named || candidates.find(item => planFits(survey, item));
+    if (planFor(survey) || !automatic.length) continue;
+    const named = automatic.find(plan => plan.markerFile && baseName(plan.markerFile) === baseName(survey.filename) && planFits(survey, plan));
+    const plan = named || automatic.find(item => planFits(survey, item));
     if (!plan) continue;
     survey.planId = plan.id;
     placed++;
@@ -1367,27 +1369,39 @@ $('plans').addEventListener('change', async event => {
   const markers = files.filter(file => /\.mrk$/i.test(file.name));
   const messages = [];
   const added = [];
+  const matchedMarkers = new Set();
   if (!tabs.length) messages.push('Select a .tab file together with its floor-plan image.');
   for (const tab of tabs) {
+    const markerFiles = tabs.length === 1 ? markers : markers.filter(file => baseName(file.name) === baseName(tab.name));
+    for (const file of markerFiles) matchedMarkers.add(file);
     sourceStatus('plan-status', `Reading ${tab.name}…`);
     try {
       const imageName = /^\s*File\s+"([^"]+)"/im.exec(await tab.text())?.[1] || '';
       const image = images.find(file => file.name.toLowerCase() === imageName.split(/[\\/]/).pop().toLowerCase())
         || images.find(file => baseName(file.name) === baseName(tab.name)) || (tabs.length === 1 && images.length === 1 ? images[0] : null);
       if (!image) throw new Error(`Also select the floor-plan image ${imageName || 'named in the TAB file'}.`);
-      const mrk = markers.find(file => baseName(file.name) === baseName(tab.name)) || (tabs.length === 1 && markers.length === 1 ? markers[0] : null);
       sourceStatus('plan-status', `Preparing floor plan ${image.name}…`);
-      const { plan } = await planRequest({ id: crypto.randomUUID(), tab, image, mrk });
-      added.push(plan);
+      const { plans: imported, issues } = await planRequest({ tab, image, markerFiles });
+      added.push(...imported);
+      messages.push(...issues.map(issue => `${tab.name}: ${issue}`));
     } catch (error) {
       messages.push(`${tab.name}: ${error.message}`);
     }
   }
+  const unmatched = markers.filter(file => !matchedMarkers.has(file));
+  if (tabs.length > 1 && unmatched.length) {
+    messages.push(`Unmatched marker files: ${unmatched.map(file => file.name).join(', ')}. Import them with one TAB and its image.`);
+  }
   plans.push(...added);
   const placed = assignPlans(surveys, added);
+  const variants = added.some(plan => plan.markerVariant);
   input.disabled = false;
-  sourceStatus('plan-status', messages.length ? messages.join(' ') : `Read ${added.length} of ${tabs.length} floor plans.`
-    + (placed ? ` ${placed} ${placed === 1 ? 'workbook' : 'workbooks'} placed on the new plans.` : ''), Boolean(messages.length));
+  sourceStatus('plan-status', [
+    `Imported ${added.length} ${added.length === 1 ? 'floor plan' : 'floor plans'}.`,
+    placed ? `${placed} ${placed === 1 ? 'workbook' : 'workbooks'} placed on the new plans.` : '',
+    variants ? 'Assign marker paths under Imported workbooks.' : '',
+    ...messages,
+  ].filter(Boolean).join(' '), Boolean(messages.length));
   renderPlans();
   if (added.length) {
     renderSurvey();

@@ -1,4 +1,4 @@
-import { createPlan, parseMrk, parseTab } from './indoor.js';
+import { createPlanVariants, parseTab } from './indoor.js';
 
 const maxSide = 4096;
 const maxPng = 4 * 1024 * 1024;
@@ -43,17 +43,16 @@ async function encode(file) {
   return { ...output, image: new FileReaderSync().readAsDataURL(blob) };
 }
 
-self.onmessage = async ({ data: { id, tab, image, mrk } }) => {
+self.onmessage = async ({ data: { tab, image, markerFiles } }) => {
   try {
     const parsedTab = parseTab(await tab.text());
-    const parsedMrk = mrk ? parseMrk(await mrk.text()) : null;
     let encoded;
     try {
       encoded = await encode(image);
     } catch {
       throw new Error(`${image.name} could not be decoded as an image.`);
     }
-    self.postMessage({ plan: createPlan({ id, tab: parsedTab, mrk: parsedMrk, ...encoded }) });
+    self.postMessage(await createPlanVariants({ tab: parsedTab, ...encoded }, markerFiles));
   } catch (error) {
     self.postMessage({ error: error.message || 'The floor plan could not be read.' });
   }

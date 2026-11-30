@@ -119,6 +119,26 @@ export function createPlan({ id, tab, mrk, width, height, image, imageWidth = wi
   };
 }
 
+export async function createPlanVariants(options, markerFiles) {
+  const plans = [], issues = [];
+  if (!markerFiles.length) plans.push(createPlan({ ...options, id: crypto.randomUUID() }));
+  for (const file of markerFiles) {
+    try {
+      const mrk = parseMrk(await file.text());
+      if (!mrk.markers.length) throw new Error('The MRK file contains no usable markers.');
+      const plan = createPlan({ ...options, id: crypto.randomUUID(), mrk });
+      if (markerFiles.length > 1) {
+        plan.markerVariant = file.name;
+        plan.name += ` · ${file.name}`;
+      }
+      plans.push(plan);
+    } catch (error) {
+      issues.push(`${file.name}: ${error.message}`);
+    }
+  }
+  return { plans, issues };
+}
+
 function pathLength(a, b, planar) {
   if (planar) return Math.hypot(b[0] - a[0], b[1] - a[1]);
   const scale = Math.cos((a[1] + b[1]) * Math.PI / 360);

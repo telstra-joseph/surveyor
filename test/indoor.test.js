@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { affineTransform, createPlan, outdoorMarkers, parseMrk, parseTab, positionSurvey, spreadAlongPath } from '../src/indoor.js';
+import { affineTransform, createPlan, createPlanVariants, outdoorMarkers, parseMrk, parseTab, positionSurvey, spreadAlongPath } from '../src/indoor.js';
 
 const tab = (points, coordSys, units) => `!table
 Definition Table
@@ -75,6 +75,27 @@ const survey = {
   },
   metrics: [{ key: 'RSRP', series: [[1, -80], [2, -90], [3, -100]], geoCount: 1 }],
 };
+
+test('one floor image supports three independently assignable marker paths', async () => {
+  const options = { tab: parseTab(local), width: 500, height: 300, image: 'data:image/png;base64,AAAA' };
+  const files = [5, 10, 15].map(y => new File([mrk('metric', [[0, y], [20, y]])], `Walk ${y}.mrk`));
+  const { plans, issues } = await createPlanVariants(options, files);
+  assert.deepEqual(issues, []);
+  assert.equal(new Set(plans.map(plan => plan.id)).size, 3);
+  assert.deepEqual(plans.map(plan => [plan.name, plan.markerVariant, plan.image]), files.map(({ name }) => [`Floor · ${name}`, name, options.image]));
+  assert.deepEqual(plans.map(plan => positionSurvey(survey, plan).geography[2].coords), [[10, -5], [10, -10], [10, -15]]);
+});
+
+test('a malformed marker file does not discard other paths or make them automatic', async () => {
+  const options = { tab: parseTab(local), width: 500, height: 300 };
+  const good = new File([mrk('metric', [[0, 5], [20, 5]])], 'Valid walk.mrk');
+  const { plans, issues } = await createPlanVariants(options, [new File(['invalid'], 'Empty walk.mrk'), good]);
+  assert.deepEqual(issues, ['Empty walk.mrk: The MRK file contains no usable markers.']);
+  assert.deepEqual(plans.map(plan => plan.markerVariant), [good.name]);
+  const single = await createPlanVariants(options, [good]);
+  assert.equal(single.plans[0].name, 'Floor');
+  assert.equal(single.plans[0].markerVariant, undefined);
+});
 
 test('positions every workbook row along markers, or falls back to workbook positions', () => {
   const tabbed = parseTab(local);
