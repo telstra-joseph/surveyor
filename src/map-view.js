@@ -98,6 +98,7 @@ function siteLabels({ features }) {
 }
 
 const sampleOpacity = .92;
+const sampleOutlineColor = '#131A35';
 const comparisonHitSize = 2 * sampleRadius;
 
 // Draws a floor-plan image through its three georeferenced corners, including rotation and skew.
@@ -322,6 +323,13 @@ export function createMapView(element, selector, reportError, capture = false, {
   let floorPlan;
   const markerEditor = L.layerGroup();
   const comparisonPane = capture ? null : map.createPane('kpi-comparison', map.getPane('norotatePane'));
+  const comparisonOutline = comparisonPane && L.DomUtil.create('div', 'kpi-comparison-outline', comparisonPane);
+  if (comparisonOutline) {
+    comparisonOutline.hidden = true;
+    comparisonOutline.setAttribute('aria-hidden', 'true');
+    comparisonOutline.style.width = comparisonOutline.style.height = `${2 * sampleRadius + sampleOutlineWeight}px`;
+    comparisonOutline.style.border = `${sampleOutlineWeight}px solid ${sampleOutlineColor}`;
+  }
   let comparisonCanvas, comparisonContext, comparisonFrame, comparisonLayers = [], comparisonFilter;
   let resolvedComparisonOffsets = [];
   const comparisonHits = new Map(), visibleComparisons = new Map(), primarySamples = new Map();
@@ -364,6 +372,8 @@ export function createMapView(element, selector, reportError, capture = false, {
   function setHoveredComparison(hit, anchor) {
     if (hoveredComparison?.hit === hit) return;
     hoveredComparison = hit ? { hit, anchor } : undefined;
+    if (hit) L.DomUtil.setPosition(comparisonOutline, L.DomUtil.getPosition(comparisonCanvas).add([hit.x, hit.y]));
+    comparisonOutline.hidden = !hit;
     drawHoverLinks();
   }
   function showHoverTooltip(sample, anchor) {
@@ -476,7 +486,7 @@ export function createMapView(element, selector, reportError, capture = false, {
       if (!comparisonContext) throw new Error('This browser cannot draw KPI comparisons.');
       comparisonCanvas = canvas;
       canvas.setAttribute('aria-hidden', 'true');
-      comparisonPane.append(canvas);
+      comparisonPane.prepend(canvas);
     }
     if (fitIfHidden) map.invalidateSize();
     measureComparisonLayout();
@@ -817,7 +827,7 @@ export function createMapView(element, selector, reportError, capture = false, {
       drawLinks();
     }
   }
-  const outlineColor = ({ COLOR }) => hasColorLegend ? '#131A35' : COLOR;
+  const outlineColor = ({ COLOR }) => hasColorLegend ? sampleOutlineColor : COLOR;
   function selectSample(feature) {
     const latLng = L.GeoJSON.coordsToLatLng(feature.geometry.coordinates);
     const popup = L.popup().setLatLng(latLng)

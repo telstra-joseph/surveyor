@@ -339,7 +339,8 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
 .report-map-capture { position: fixed !important; left: -2000px; top: 0; width: 1100px; height: 530px; pointer-events: none; }
 #survey-map.floor-plan-basemap, .report-map-capture.floor-plan-basemap { background: #fff; }
 .leaflet-kpi-comparison-pane { z-index: 450; pointer-events: none; }
-.kpi-comparison-canvas { position: absolute; inset: 0 auto auto 0; }
+.kpi-comparison-canvas, .kpi-comparison-outline { position: absolute; inset: 0 auto auto 0; }
+.kpi-comparison-outline { box-sizing: border-box; border-radius: 50%; translate: -50% -50%; }
 #kpi-comparison { margin-block: 0 .65rem; container-type: inline-size; }
 .kpi-comparison-table { width: 100%; table-layout: fixed; }
 .kpi-comparison-table thead th:last-child { width: 65%; width: min(13rem, 65cqi); }
