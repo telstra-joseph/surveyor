@@ -4,6 +4,8 @@ import { mapLegendExportEntry, mapLegendFilter, mapPointLegend } from './map-col
 import { supportsMapThresholds } from './map-thresholds.js';
 
 export const mapPreviewLimit = 6000;
+export const sampleRadius = 5;
+export const sampleOutlineWeight = 2;
 
 export function previewSamples(features) {
   if (features.length <= mapPreviewLimit) return features;
@@ -12,7 +14,9 @@ export function previewSamples(features) {
 }
 
 export function comparisonOffset(index) {
-  return [0, -10 * (index + 1)];
+  const gap = 2;
+  const step = 2 * sampleRadius + gap;
+  return [0, -Math.ceil(step * (index + 1) + sampleOutlineWeight / 2)];
 }
 
 export function sampleIdentity({ DEVICE, LOG_ROW }) {

@@ -2,7 +2,7 @@ import L from './leaflet-global.js';
 import 'leaflet-rotate';
 import 'leaflet/dist/leaflet.css';
 import { escapeMarkup, format, metricName } from './charts.js';
-import { mapPreviewLimit, previewSamples } from './map-comparison.js';
+import { mapPreviewLimit, previewSamples, sampleOutlineWeight, sampleRadius } from './map-comparison.js';
 import { layoutSectors, sectorKey, sectorColor, siteSectorKey } from './sector-style.js';
 
 const env = import.meta.env;
@@ -99,7 +99,6 @@ function siteLabels({ features }) {
   });
 }
 
-const sampleRadius = 5;
 const sampleOpacity = .92;
 
 // Draws a floor-plan image through its three georeferenced corners, including rotation and skew.
@@ -689,7 +688,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     selectedPopup = popup;
     drawLinks();
     selectedOutline = L.circleMarker(latLng, { renderer: lineRenderer, interactive: false, radius: sampleRadius,
-      className: 'selected-sample-outline', color: outlineColor(feature.properties), weight: 2, fill: false }).addTo(map);
+      className: 'selected-sample-outline', color: outlineColor(feature.properties), weight: sampleOutlineWeight, fill: false }).addTo(map);
   }
   map.on('popupclose', ({ popup }) => {
     if (popup !== selectedPopup) return;
@@ -722,7 +721,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     clearHover();
     points?.remove();
     points = L.geoJSON(preview(samples), {
-      pointToLayer: ({ properties }, latLng) => L.circleMarker(latLng, { radius: sampleRadius, stroke: false, color: outlineColor(properties), weight: 2,
+      pointToLayer: ({ properties }, latLng) => L.circleMarker(latLng, { radius: sampleRadius, stroke: false, color: outlineColor(properties), weight: sampleOutlineWeight,
         fillColor: properties.COLOR, fillOpacity: sampleOpacity }),
       onEachFeature: (feature, layer) => {
         if (!capture) layer.bindTooltip(() => {

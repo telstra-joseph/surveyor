@@ -4,7 +4,7 @@ import ExcelJS from 'exceljs';
 import { closestSnapshot, mapFeatures, mapWorkbook, parseActix, radioFields } from '../src/geo.js';
 import { makeKml, makeShapefile } from '../src/gis-export.js';
 import { callDropKey, datasets, legendImage, toSvg } from '../src/charts.js';
-import { comparisonOffset, mapComparison } from '../src/map-comparison.js';
+import { comparisonOffset, mapComparison, sampleOutlineWeight, sampleRadius } from '../src/map-comparison.js';
 import { mapLegendExportEntry, mapLegendFilter, mapPointLegend } from '../src/map-colors.js';
 import { applyMapThresholds } from '../src/map-thresholds.js';
 import { detectedCellOverlay, mapSectors, sectorLegendGroups } from '../src/sector-style.js';
@@ -14,9 +14,13 @@ const lte = `SiteID,Latitude,Longitude,Sector_ID,DL_EARFCN,PCI,ECI,Cell_Name
 far,-35,153,B,1725,8,987,Far LTE
 near,-32.8,151.6,A,1725,8,123,`;
 
-test('default comparison slots stack one marker width above each other', () => {
+test('default comparison slots leave a visible gap above the primary outline and between markers', () => {
   const slots = Array.from({ length: 25 }, (_, index) => comparisonOffset(index));
-  assert.ok(slots.every(([x, y], index) => x === 0 && y === (slots[index - 1]?.[1] ?? 0) - 10));
+  for (const [index, [x, y]] of slots.entries()) {
+    const previousTop = index ? slots[index - 1][1] - sampleRadius : -sampleRadius - sampleOutlineWeight / 2;
+    assert.equal(x, 0);
+    assert.ok(previousTop - (y + sampleRadius) >= 2);
+  }
 });
 
 test('comparison layers retain workbook row identities and coordinates while using KPI colours', () => {
