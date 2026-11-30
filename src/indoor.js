@@ -95,6 +95,15 @@ export function affineTransform(controls) {
 
 const inside = ([x, y], width, height) => x >= -0.05 * width && x <= 1.05 * width && y >= -0.05 * height && y <= 1.05 * height;
 
+export function georeferencePlan(plan, corners) {
+  const transform = affineTransform(plan.corners.map((pixel, index) => ({ pixel, world: corners[index] })));
+  const markers = plan.markers.map(transform.toWorld);
+  if (![...corners, ...markers].every(point => validCoordinates(...point))) {
+    throw new Error('The geographic corners and resulting markers must be valid longitude and latitude coordinates.');
+  }
+  return { ...plan, corners, markers, planar: false, units: 'degree' };
+}
+
 // Floor plans without georeferencing use a planar map where north is up, so the TAB y axis is flipped.
 export function createPlan({ id, tab, mrk, width, height, image, imageWidth = width, imageHeight = height }) {
   const { toWorld, toPixel } = affineTransform(tab.controls);

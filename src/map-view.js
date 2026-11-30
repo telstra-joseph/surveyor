@@ -508,14 +508,14 @@ export function createMapView(element, selector, reportError, capture = false, {
     pane.style.zIndex = '420';
     pane.style.pointerEvents = 'none';
   }
-  function editMarkers(positions, onMove) {
+  function editMarkers(positions, onMove, { names, help = 'marker-help' } = {}) {
     markerEditor.clearLayers();
     if (!positions?.length) return;
     markerEditor.addTo(map);
     const latLngs = positions.map(point => L.GeoJSON.coordsToLatLng(point));
-    const line = L.polyline(latLngs, { pane: 'marker-path', color: '#b42318', weight: 2, dashArray: '5 5', interactive: false }).addTo(markerEditor);
+    const line = names ? null : L.polyline(latLngs, { pane: 'marker-path', color: '#b42318', weight: 2, dashArray: '5 5', interactive: false }).addTo(markerEditor);
     latLngs.forEach((latLng, index) => {
-      const label = `Marker ${index + 1}`;
+      const label = names?.[index] ?? `Marker ${index + 1}`;
       const marker = L.marker(latLng, {
         draggable: true, title: label, zIndexOffset: 1500,
         icon: L.divIcon({ className: 'path-marker', html: String(index + 1), iconSize: [32, 32], iconAnchor: [16, 16] }),
@@ -523,7 +523,7 @@ export function createMapView(element, selector, reportError, capture = false, {
       const move = next => {
         if (onMove(index, [next.lng, next.lat])) latLngs[index] = next;
         marker.setLatLng(latLngs[index]);
-        line.setLatLngs(latLngs);
+        line?.setLatLngs(latLngs);
       };
       const icon = marker.getElement();
       let dragged = latLng;
@@ -532,11 +532,11 @@ export function createMapView(element, selector, reportError, capture = false, {
         const { left, top, width, height } = icon.getBoundingClientRect();
         const screenPoint = map.mouseEventToContainerPoint({ clientX: left + width / 2, clientY: top + height / 2 });
         dragged = map.containerPointToLatLng(screenPoint);
-        line.setLatLngs(latLngs.map((point, i) => i === index ? dragged : point));
+        line?.setLatLngs(latLngs.map((point, i) => i === index ? dragged : point));
       });
       marker.on('dragend', () => move(dragged));
       icon.setAttribute('aria-label', label);
-      icon.setAttribute('aria-describedby', 'marker-help');
+      icon.setAttribute('aria-describedby', help);
       icon.addEventListener('keydown', event => {
         const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
         if (!direction) return;
@@ -545,6 +545,16 @@ export function createMapView(element, selector, reportError, capture = false, {
         const point = map.latLngToContainerPoint(marker.getLatLng()).add(direction.map(value => value * step));
         move(map.containerPointToLatLng(point));
       });
+    });
+  }
+  function adjustPlanCorners(corners, scale, turn) {
+    const points = corners.map(coords => map.project(L.GeoJSON.coordsToLatLng(coords)));
+    const centre = points[1].add(points[2]).divideBy(2);
+    const radians = turn * Math.PI / 180, cos = Math.cos(radians), sin = Math.sin(radians);
+    return points.map(point => {
+      const { x, y } = point.subtract(centre);
+      const { lng, lat } = map.unproject(centre.add([(x * cos - y * sin) * scale, (x * sin + y * cos) * scale]));
+      return [lng, lat];
     });
   }
   map.createPane('actix-sectors', map.getPane('rotatePane')).style.zIndex = '350';
@@ -903,7 +913,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     }
     return { plotted, sitesPlotted };
   }
-  return { render, editMarkers, setComparisons, drawComparisons, comparisonOffsetAt: index => resolvedComparisonOffsets[index], setBasemap, setSiteStyle, setPlanStyle, planIsBasemap, setFloorPlan, setBearing(degrees) {
+  return { render, editMarkers, adjustPlanCorners, setComparisons, drawComparisons, comparisonOffsetAt: index => resolvedComparisonOffsets[index], setBasemap, setSiteStyle, setPlanStyle, planIsBasemap, setFloorPlan, setBearing(degrees) {
     if (setBearing(degrees)) quiet = true;
   }, getBearing: () => normalBearing(map.getBearing()),
     alignToFloorPlan, planar, fit, clear, selectSample, setSiteOverlay, setSamples(samples) {

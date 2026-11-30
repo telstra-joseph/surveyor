@@ -15,9 +15,9 @@
       <div class="shell masthead-inner">
         <div class="wordmark">
           <svg class="wordmark-glyph" width="22" height="21" viewBox="142 140 227 217" aria-hidden="true" focusable="false">
-            <rect x="142" y="245" width="57" height="112" rx="8"/>
-            <rect x="227" y="194" width="57" height="163" rx="8"/>
-            <rect x="312" y="140" width="57" height="217" rx="8"/>
+            <rect x="142" y="245" width="57" height="112" rx="18"/>
+            <rect x="227" y="194" width="57" height="163" rx="18"/>
+            <rect x="312" y="140" width="57" height="217" rx="18"/>
           </svg>
           Surveyor
         </div>
@@ -225,6 +225,31 @@
               <label for="marker-path">Marker path</label>
               <select id="marker-path"></select>
               <p id="marker-help" class="hint">Drag the numbered markers, or focus a marker and use the arrow keys. Survey points update after each move.</p>
+              <div id="replace-plan" hidden>
+                <label for="replacement-image">Replace floor-plan image</label>
+                <input type="file" id="replacement-image" accept=".bmp,.png,.jpg,.jpeg,.webp,.gif,.avif">
+                <p class="hint">The replacement is converted to BMP on this device. Saving replaces the plan for every workbook assigned to it.</p>
+                <div id="replacement-alignment" hidden>
+                  <p id="replacement-help" class="hint">Drag the centre handle to move the plan. Drag a corner to match it to the correct map location. You can also focus a handle and use the arrow keys.</p>
+                  <div class="actions">
+                    <label>Scale (%) <input id="replacement-scale" type="number" min="1" max="1000" value="100" step="any" required></label>
+                    <label>Rotate (°) <input id="replacement-turn" type="number" value="0" step="any" required></label>
+                    <button type="button" id="apply-plan-alignment">Apply scale and rotation</button>
+                    <button type="button" id="toggle-plan-handles">Edit path markers</button>
+                  </div>
+                  <fieldset id="replacement-georeference" hidden>
+                    <legend>Georeference (optional)</legend>
+                    <p class="hint">To place a previously unreferenced plan on the geographic map, enter longitude, latitude for all three corners. Leave all fields blank to keep it unreferenced.</p>
+                    <label>Top left <input type="text" data-plan-corner placeholder="Longitude, latitude"></label>
+                    <label>Top right <input type="text" data-plan-corner placeholder="Longitude, latitude"></label>
+                    <label>Bottom left <input type="text" data-plan-corner placeholder="Longitude, latitude"></label>
+                  </fieldset>
+                </div>
+              </div>
+              <div class="actions">
+                <button type="button" id="save-marker-edits" class="primary">Save edits</button>
+                <button type="button" id="cancel-marker-edits">Cancel</button>
+              </div>
             </div>
             <p id="marker-status" role="status"></p>
             <p id="map-status" class="visually-hidden" role="status"></p>

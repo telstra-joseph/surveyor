@@ -358,6 +358,8 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
 #survey-map .path-marker:active { cursor: grabbing; }
 #survey-map .path-marker:focus-visible { outline: 2px solid #131a35; outline-offset: 2px; }
 #marker-editor { margin-block-start: .6rem; }
+#replace-plan, #replacement-georeference { margin-block-start: .75rem; }
+#replacement-alignment .actions > label { flex: 0 1 7rem; }
 #marker-status:empty, #marker-file-status:empty { margin: 0; }
 #survey-map :is(.leaflet-popup-content-wrapper, .leaflet-popup-tip, .leaflet-control-attribution) { background: var(--surface); color: var(--ink); }
 #survey-map .survey-point-tooltip {

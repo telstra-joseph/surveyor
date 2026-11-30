@@ -12,7 +12,7 @@ import { captureReportMaps } from './report-maps.js';
 import { reportOptions } from './report-options.js';
 import { sortableList } from './sortable-list.js';
 import { mapWorkbook, validCoordinates } from './geo.js';
-import { outdoorMarkers, positionSurvey } from './indoor.js';
+import { affineTransform, georeferencePlan, outdoorMarkers, positionSurvey } from './indoor.js';
 import { sampleIdentity } from './map-comparison.js';
 
 const $ = id => document.getElementById(id);
@@ -97,18 +97,20 @@ const planRequest = data => workerRequest(new Worker(new URL('./plan.worker.js',
 const planFor = survey => survey && plans.find(plan => plan.id === survey.planId);
 const positioned = new WeakMap();
 // Keep original workbook locations so removing a path restores them.
-function viewSurvey(survey) {
+function viewSurvey(survey, preview = false) {
   const path = planFor(survey) || survey.outdoorPath;
   if (!path) return survey;
+  const draft = preview && markerEdits.get(path);
+  if (draft) return positionSurvey(survey, { ...path, markers: draft });
   const cached = positioned.get(survey);
   if (cached?.path === path && cached.markers === path.markers) return cached.survey;
   const result = positionSurvey(survey, path);
   positioned.set(survey, { path, markers: path.markers, survey: result });
   return result;
 }
-const viewSurveys = () => surveys.map(viewSurvey);
-const explorerViews = () => surveys.flatMap((survey, sourceIndex) =>
-  !selectedWorkbooks || selectedWorkbooks.has(survey) ? [{ ...viewSurvey(survey), sourceIndex }] : []);
+const viewSurveys = () => surveys.map(survey => viewSurvey(survey));
+const explorerViews = (preview = false) => surveys.flatMap((survey, sourceIndex) =>
+  !selectedWorkbooks || selectedWorkbooks.has(survey) ? [{ ...viewSurvey(survey, preview), sourceIndex }] : []);
 
 function persistIfKept() {
   if ($('keep-imports').checked) void persistImports();
@@ -272,8 +274,8 @@ function controls() {
   $('clear').hidden = !surveys.length;
   for (const control of $('source-list').querySelectorAll('button, select')) control.disabled = importing || reporting;
   updateMarkerUpload();
-  $('edit-markers').disabled = importing || reporting;
   if ((importing || reporting) && editingMarkers) stopMarkerEditing();
+  $('edit-markers').disabled = importing || reporting || editingMarkers;
 }
 
 function filename(value) {
@@ -442,6 +444,7 @@ function setMapImageActions(disabled) {
 
 async function renderMap(preserveSelection = false, keepViewport = false) {
   const request = ++mapSequence;
+  if (editingMarkers && markerEdits.size) active.views = explorerViews(true);
   clearComparisons();
   page = 0;
   delete active.map;
@@ -480,7 +483,7 @@ async function renderMap(preserveSelection = false, keepViewport = false) {
   mapPlan = plan;
   $('basemap').value = planar ? 'local' : chosenBasemap;
   $('basemap').disabled = planar;
-  mapView.setFloorPlan(plan || null);
+  mapView.setFloorPlan(replacement && replacement.original === plan ? replacement.plan : plan || null);
   mapView.setPlanStyle({ transparency: plan?.transparency, hidden: plan?.hidden });
   mapView.setBearing(plan ? plan.bearing || 0 : outdoorBearing);
   updatePlanControls();
@@ -698,9 +701,20 @@ $('kpi-comparison-options').addEventListener('change', ({ target }) => {
 
 let editingMarkers = false;
 let markerPaths = [];
+const markerEdits = new Map();
+let replacement, replacementRequest;
 function stopMarkerEditing() {
   const wasEditing = editingMarkers;
   editingMarkers = false;
+  if (replacement && mapPlan === replacement.original) mapView?.setFloorPlan(mapPlan);
+  replacement = replacementRequest = undefined;
+  if (markerEdits.size) {
+    markerEdits.clear();
+    if (active) active.views = explorerViews();
+  }
+  $('replacement-image').disabled = $('save-marker-edits').disabled = false;
+  $('replacement-alignment').hidden = true;
+  $('edit-markers').disabled = false;
   $('edit-markers').setAttribute('aria-pressed', 'false');
   $('marker-editor').hidden = true;
   $('marker-status').textContent = '';
@@ -716,43 +730,186 @@ function syncMarkerEditor() {
   });
   markerPaths = markerPaths.filter(({ path }) => path.markers.length);
   $('edit-markers').hidden = !markerPaths.length;
+  $('replace-plan').hidden = !mapPlan;
+  if (replacement && replacement.original !== mapPlan) stopMarkerEditing();
   if (!markerPaths.length) stopMarkerEditing();
   $('marker-path').replaceChildren(...markerPaths.map(({ name }) => new Option(name)));
   if (selected) $('marker-path').selectedIndex = Math.max(0, markerPaths.findIndex(({ path }) => path === selected));
-  if (editingMarkers) showMarkerPath();
+  if (editingMarkers) {
+    if (replacement?.aligning) showReplacementHandles();
+    else showMarkerPath();
+  }
 }
 
 function showMarkerPath() {
   const { path } = markerPaths[$('marker-path').selectedIndex];
-  mapView.editMarkers(path.markers, (index, point) => {
+  const markers = markerEdits.get(path) ?? path.markers;
+  mapView.editMarkers(markers, (index, point) => {
     if (!editingMarkers || importing || reporting) return false;
     if (!point.every(Number.isFinite) || (!path.planar && !validCoordinates(...point))) {
       $('marker-status').textContent = 'Marker not moved: drop it within the map’s coordinate range.';
       return false;
     }
-    path.markers = path.markers.map((marker, i) => i === index ? point : marker);
-    active.views = explorerViews();
+    const updated = (markerEdits.get(path) ?? path.markers).map((marker, i) => i === index ? point : marker);
+    markerEdits.set(path, updated);
+    active.views = explorerViews(true);
     void renderMap(false, true);
-    persistIfKept();
     $('marker-status').textContent = `Marker ${index + 1} moved; survey points repositioned.`;
     return true;
   });
 }
 
 $('edit-markers').addEventListener('click', () => {
-  if (editingMarkers) {
-    stopMarkerEditing();
-  } else {
-    editingMarkers = true;
-    $('edit-markers').setAttribute('aria-pressed', 'true');
-    $('marker-editor').hidden = false;
-    showMarkerPath();
-    mapView.fit();
-  }
+  editingMarkers = true;
+  $('edit-markers').setAttribute('aria-pressed', 'true');
+  $('edit-markers').disabled = true;
+  $('marker-editor').hidden = false;
+  showMarkerPath();
+  $('marker-path').focus();
+  mapView.fit();
 });
 $('marker-path').addEventListener('change', () => {
-  showMarkerPath();
+  if (replacement?.aligning) showReplacementHandles();
+  else showMarkerPath();
   mapView.fit();
+});
+
+function showReplacementHandles() {
+  const { corners } = replacement.plan;
+  const centre = corners[1].map((value, axis) => (value + corners[2][axis]) / 2);
+  const names = ['Top left corner', 'Top right corner', 'Bottom left corner', 'Move floor plan'];
+  mapView.editMarkers([...corners, centre], (index, point) => {
+    const moved = corners.map((corner, i) => index === 3
+      ? corner.map((value, axis) => value + point[axis] - centre[axis])
+      : i === index ? point : corner);
+    if (!previewReplacement(moved)) return false;
+    queueMicrotask(() => {
+      if (!replacement) return;
+      const focused = document.activeElement?.getAttribute('aria-label') === names[index];
+      showReplacementHandles();
+      if (focused) $('survey-map').querySelector(`.path-marker[aria-label="${names[index]}"]`)?.focus();
+    });
+    return true;
+  }, { names, help: 'replacement-help' });
+}
+
+function previewReplacement(corners) {
+  try {
+    if (!corners.every(point => point.every(Number.isFinite) && (mapPlan.planar || validCoordinates(...point)))) {
+      throw new Error('Keep all corners within the map’s coordinate range.');
+    }
+    affineTransform([[0, 0], [1, 0], [0, 1]].map((pixel, index) => ({ pixel, world: corners[index] })));
+    replacement.plan = { ...replacement.plan, corners, orientationConfirmed: false };
+    mapView.setFloorPlan(replacement.plan);
+    $('marker-status').textContent = 'Previewing floor-plan alignment. Select Save edits to apply it.';
+    return true;
+  } catch (error) {
+    $('marker-status').textContent = `Alignment not applied: ${error.message}`;
+    return false;
+  }
+}
+
+$('replacement-image').addEventListener('change', async ({ target }) => {
+  const [image] = target.files;
+  target.value = '';
+  if (!image || !editingMarkers || !mapPlan) return;
+  const original = mapPlan;
+  const request = replacementRequest = planRequest({ image, replacement: true });
+  target.disabled = $('save-marker-edits').disabled = true;
+  $('marker-status').textContent = 'Preparing BMP preview…';
+  try {
+    const encoded = await request;
+    if (replacementRequest !== request || !editingMarkers || mapPlan !== original) return;
+    const previous = replacement?.plan ?? original;
+    const [origin, right, down] = previous.corners;
+    const ratio = (encoded.width / encoded.height) / (previous.width / previous.height);
+    const resize = (corner, factor) => corner.map((value, axis) => origin[axis] + (value - origin[axis]) * factor);
+    const corners = [origin, resize(right, Math.min(1, ratio)), resize(down, Math.min(1, 1 / ratio))];
+    const name = image.name.replace(/\.[^.]+$/, '');
+    replacement = { original, aligning: true, plan: { ...original, ...encoded, corners, imageName: `${name}.bmp`, name,
+      orientationConfirmed: false } };
+    $('replacement-alignment').hidden = false;
+    $('toggle-plan-handles').textContent = 'Edit path markers';
+    $('replacement-georeference').hidden = !original.planar;
+    for (const field of $('replacement-georeference').querySelectorAll('input')) field.value = '';
+    $('replacement-scale').value = '100';
+    $('replacement-turn').value = '0';
+    previewReplacement(corners);
+    showReplacementHandles();
+    mapView.fit();
+  } catch (error) {
+    if (replacementRequest === request) $('marker-status').textContent = `Floor plan not replaced: ${error.message}`;
+  } finally {
+    if (replacementRequest === request) {
+      replacementRequest = undefined;
+      target.disabled = $('save-marker-edits').disabled = false;
+    }
+  }
+});
+
+$('toggle-plan-handles').addEventListener('click', event => {
+  replacement.aligning = !replacement.aligning;
+  event.target.textContent = replacement.aligning ? 'Edit path markers' : 'Align replacement';
+  if (replacement.aligning) showReplacementHandles();
+  else showMarkerPath();
+});
+
+$('apply-plan-alignment').addEventListener('click', () => {
+  const scale = $('replacement-scale'), turn = $('replacement-turn');
+  if (!replacement || !scale.reportValidity() || !turn.reportValidity()) return;
+  if (previewReplacement(mapView.adjustPlanCorners(replacement.plan.corners, scale.valueAsNumber / 100, turn.valueAsNumber))) {
+    scale.value = '100';
+    turn.value = '0';
+    if (replacement.aligning) showReplacementHandles();
+  }
+});
+
+$('cancel-marker-edits').addEventListener('click', () => {
+  const moved = markerEdits.size > 0;
+  stopMarkerEditing();
+  if (moved) void renderMap(false, true);
+  $('edit-markers').focus();
+  $('marker-status').textContent = 'Edits discarded.';
+});
+
+$('save-marker-edits').addEventListener('click', () => {
+  if (!editingMarkers || replacementRequest) return;
+  let plan;
+  if (replacement) {
+    const { original } = replacement;
+    plan = { ...replacement.plan, markers: markerEdits.get(original) ?? original.markers };
+    if (plan.planar) {
+      const fields = [...$('replacement-georeference').querySelectorAll('input')].map(field => field.value.trim());
+      if (fields.some(Boolean)) {
+        const corners = fields.map(field => field.split(',').map(value => value.trim()).map(value => value ? Number(value) : NaN));
+        if (!corners.every(point => point.length === 2 && validCoordinates(...point))) {
+          $('marker-status').textContent = 'Floor plan not saved: enter valid longitude, latitude pairs for all three corners.';
+          return;
+        }
+        try {
+          plan = georeferencePlan(plan, corners);
+        } catch (error) {
+          $('marker-status').textContent = `Floor plan not saved: ${error.message}`;
+          return;
+        }
+      }
+    }
+    plans = plans.map(candidate => candidate === original ? plan : candidate);
+  }
+  const changed = markerEdits.size > 0 || plan;
+  for (const [path, markers] of markerEdits) path.markers = markers;
+  stopMarkerEditing();
+  if (changed) {
+    active.views = explorerViews();
+    if (plan) {
+      renderPlans();
+      renderWorkbookList();
+    }
+    void renderMap(false, !plan);
+    persistIfKept();
+  }
+  $('edit-markers').focus();
+  $('marker-status').textContent = changed ? 'Edits saved.' : 'No edits to save.';
 });
 
 let markerWorkbook;

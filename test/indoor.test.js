@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { affineTransform, createPlan, createPlanVariants, outdoorMarkers, parseMrk, parseTab, positionSurvey, spreadAlongPath } from '../src/indoor.js';
+import { affineTransform, createPlan, createPlanVariants, georeferencePlan, outdoorMarkers, parseMrk, parseTab, positionSurvey, spreadAlongPath } from '../src/indoor.js';
+
+test('georeferencing a replacement keeps the plan ID and carries markers into geographic coordinates', () => {
+  const plan = { id: 'existing', planar: true, corners: [[0, 0], [100, 0], [0, -50]], markers: [[50, -25]] };
+  const corners = [[151, -33], [151.002, -33], [151, -33.002]];
+  const result = georeferencePlan(plan, corners);
+  assert.equal(result.id, plan.id);
+  assert.equal(result.planar, false);
+  assert.ok(Math.abs(result.markers[0][0] - 151.001) < 1e-8);
+  assert.ok(Math.abs(result.markers[0][1] + 33.001) < 1e-8);
+  assert.throws(() => georeferencePlan(plan, [corners[0], corners[1], corners[1]]), /usable floor-plan transform/);
+});
 
 const tab = (points, coordSys, units) => `!table
 Definition Table

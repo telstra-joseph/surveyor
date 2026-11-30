@@ -13,7 +13,32 @@ async function headerSize(file) {
   return null;
 }
 
-async function encode(file) {
+function bmpBlob(context, width, height) {
+  const stride = Math.ceil(width * 3 / 4) * 4;
+  const bytes = new Uint8Array(54 + stride * height);
+  const header = new DataView(bytes.buffer);
+  header.setUint16(0, 0x424d);
+  header.setUint32(2, bytes.length, true);
+  header.setUint32(10, 54, true);
+  header.setUint32(14, 40, true);
+  header.setInt32(18, width, true);
+  header.setInt32(22, -height, true);
+  header.setUint16(26, 1, true);
+  header.setUint16(28, 24, true);
+  header.setUint32(34, stride * height, true);
+  const { data } = context.getImageData(0, 0, width, height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const source = (y * width + x) * 4, target = 54 + y * stride + x * 3;
+      bytes[target] = data[source + 2];
+      bytes[target + 1] = data[source + 1];
+      bytes[target + 2] = data[source];
+    }
+  }
+  return new Blob([bytes], { type: 'image/bmp' });
+}
+
+async function encode(file, bmp = false) {
   let size = await headerSize(file);
   let bitmap;
   if (size?.width && size?.height) {
@@ -38,21 +63,22 @@ async function encode(file) {
   context.drawImage(bitmap, 0, 0);
   const output = { imageWidth: bitmap.width, imageHeight: bitmap.height, ...size };
   bitmap.close();
-  let blob = await canvas.convertToBlob({ type: 'image/png' });
-  if (blob.size > maxPng) blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: .9 });
+  let blob = bmp ? bmpBlob(context, canvas.width, canvas.height) : await canvas.convertToBlob({ type: 'image/png' });
+  if (!bmp && blob.size > maxPng) blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: .9 });
   return { ...output, image: new FileReaderSync().readAsDataURL(blob) };
 }
 
-self.onmessage = async ({ data: { tab, image, markerFiles } }) => {
+self.onmessage = async ({ data: { tab, image, markerFiles, replacement } }) => {
   try {
-    const parsedTab = parseTab(await tab.text());
+    const parsedTab = replacement ? undefined : parseTab(await tab.text());
     let encoded;
     try {
-      encoded = await encode(image);
+      encoded = await encode(image, replacement);
     } catch {
       throw new Error(`${image.name} could not be decoded as an image.`);
     }
-    self.postMessage(await createPlanVariants({ tab: parsedTab, ...encoded }, markerFiles));
+    if (replacement) self.postMessage(encoded);
+    else self.postMessage(await createPlanVariants({ tab: parsedTab, ...encoded }, markerFiles));
   } catch (error) {
     self.postMessage({ error: error.message || 'The floor plan could not be read.' });
   }

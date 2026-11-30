@@ -28,7 +28,7 @@ export function validateWorkspace(value) {
   if (!record(imports)) throw error('imports');
   if (!arrayOf(imports.plans, plan => record(plan) && string(plan.id) && string(plan.name) &&
       typeof plan.planar === 'boolean' && plan.width > 0 && finite(plan.width) && plan.height > 0 && finite(plan.height) &&
-      string(plan.image) && /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(plan.image) &&
+      string(plan.image) && /^data:image\/(?:png|jpeg|bmp);base64,[A-Za-z0-9+/=]+$/.test(plan.image) &&
       arrayOf(plan.corners, pair) && plan.corners.length === 3 && arrayOf(plan.markers, pair) &&
       (plan.markerVariant === undefined || (string(plan.markerVariant) && plan.markerVariant.length > 0)) &&
       (plan.bearing === undefined || finite(plan.bearing)) && (plan.transparency === undefined || finite(plan.transparency)) &&
