@@ -1469,14 +1469,14 @@ $('catalogs').addEventListener('change', async event => {
     }
   }
   input.disabled = false;
-  $('catalog-status').textContent = `Read ${added} of ${files.length} files. ${snapshots.length} dated snapshots available.`;
+  $('catalog-status').textContent = `Read ${added} of ${files.length} files. ${snapshots.length} Actix cell ${snapshots.length === 1 ? 'file' : 'files'} available.`;
   renderCatalogs(messages);
   if (added && $('keep-imports').checked) await persistImports();
   controls();
 });
 $('clear-catalogs').addEventListener('click', () => {
   snapshots = [];
-  $('catalog-status').textContent = 'Cell snapshots cleared.';
+  $('catalog-status').textContent = 'Actix cell files cleared.';
   renderCatalogs();
   if ($('keep-imports').checked) void persistImports();
   $('catalogs').focus();

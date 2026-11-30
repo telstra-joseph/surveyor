@@ -49,7 +49,7 @@
         <h1 id="source-title" class="source-intro">Upload logs</h1>
         <div class="workbooks">
           <label for="files">Workbooks</label>
-          <input id="files" type="file" accept=".xlsx" multiple aria-describedby="workbooks-hint">
+          <input id="files" class="compact-file" type="file" accept=".xlsx" multiple aria-describedby="workbooks-hint">
           <p id="workbooks-hint" class="hint">Choose one or multiple workbooks.</p>
           <label class="checkbox-label"><input id="keep-imports" type="checkbox" disabled> Keep imports in this browser across refreshes</label>
           <p id="storage-status" role="status" hidden></p>
@@ -93,20 +93,20 @@
             </details>
           </details>
           <details class="actix-imports" open>
-            <summary>Actix serving-cell snapshots</summary>
+            <summary>Actix cell files</summary>
             <div class="filters">
-              <div><label for="catalogs">CSV</label><input id="catalogs" type="file" accept=".csv,text/csv" multiple></div>
+              <div><label for="catalogs">CSV</label><input id="catalogs" class="compact-file" type="file" accept=".csv,text/csv" multiple></div>
             </div>
             <p id="catalog-status" class="visually-hidden" role="status"></p>
             <ul id="catalog-list" hidden></ul>
             <ul id="catalog-issues" hidden></ul>
-            <button type="button" id="clear-catalogs" class="danger-action" hidden>Clear snapshots</button>
+            <button type="button" id="clear-catalogs" class="danger-action" hidden>Clear Actix cell files</button>
           </details>
           <details class="indoor-imports" open>
             <summary>Indoor floor plans</summary>
             <p id="plans-hint" class="hint">Select a MapInfo .tab file with its floor-plan image (.bmp, .png or .jpg). Include multiple .mrk files with one plan to create separate paths you can assign under Imported workbooks.</p>
             <label for="plans">Floor plan files</label>
-            <input id="plans" type="file" accept=".tab,.bmp,.png,.jpg,.jpeg,.mrk" multiple aria-describedby="plans-hint">
+            <input id="plans" class="compact-file" type="file" accept=".tab,.bmp,.png,.jpg,.jpeg,.mrk" multiple aria-describedby="plans-hint">
             <p id="plan-status" class="visually-hidden" role="status"></p>
             <ul id="plan-list" hidden></ul>
             <button type="button" id="clear-plans" class="danger-action" hidden>Clear floor plans</button>
