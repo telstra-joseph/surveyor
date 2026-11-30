@@ -540,7 +540,10 @@ function renderComparisonChoices() {
   const jobs = comparisonJobs();
   $('kpi-comparison').hidden = !jobs.length;
   $('kpi-comparison-options').replaceChildren(...jobs.map(({ key }) => {
-    const choice = document.createElement('div');
+    const choice = document.createElement('tr');
+    const kpi = document.createElement('th');
+    const offsets = document.createElement('td');
+    kpi.scope = 'row';
     const label = document.createElement('label');
     const box = document.createElement('input');
     const name = metricName(key);
@@ -556,7 +559,8 @@ function renderComparisonChoices() {
     for (const [axis, direction] of ['X', 'Y'].entries()) {
       const field = document.createElement('label');
       const input = document.createElement('input');
-      field.textContent = `${direction} offset (px)`;
+      field.textContent = direction;
+      input.setAttribute('aria-label', `${name} ${direction} offset (px)`);
       input.type = 'number';
       input.required = true;
       input.addEventListener('input', () => {
@@ -571,7 +575,9 @@ function renderComparisonChoices() {
       field.append(input);
       controls.append(field);
     }
-    choice.append(label, controls);
+    kpi.append(label);
+    offsets.append(controls);
+    choice.append(kpi, offsets);
     return choice;
   }));
   updateComparisonControls();
@@ -585,11 +591,10 @@ function updateComparisonControls() {
   let count = 0;
   for (const choice of $('kpi-comparison-options').children) {
     const box = choice.querySelector('input[type="checkbox"]');
-    const controls = choice.querySelector('.kpi-comparison-offsets');
-    controls.hidden = !box.checked;
-    if (!box.checked) continue;
-    const [x, y] = offsetForComparison(box.value, count++);
-    const [xInput, yInput] = controls.querySelectorAll('input');
+    const [x, y] = offsetForComparison(box.value, count);
+    if (box.checked) count++;
+    const [xInput, yInput] = choice.querySelectorAll('input[type="number"]');
+    xInput.disabled = yInput.disabled = !box.checked;
     xInput.value = x;
     yInput.value = y;
   }
@@ -611,13 +616,13 @@ function clearComparisons() {
   $('kpi-comparison-status').textContent = '';
 }
 
-function drawComparisonLayers() {
+function drawComparisonLayers(fitIfHidden = false) {
   if (!active?.comparisons?.length) return;
   const filter = active.isolated
     ? new Set(active.visibleSamples.features.map(({ properties }) => sampleIdentity(properties))) : undefined;
   mapView.setComparisons(active.comparisons.map(({ key, points }, index) => ({
     points, offset: offsetForComparison(key, index),
-  })), filter);
+  })), filter, fitIfHidden);
 }
 
 async function renderComparisons() {
@@ -642,7 +647,7 @@ async function renderComparisons() {
     }, controller.signal);
     if (comparisonRequest !== controller) return;
     active.comparisons = comparisons;
-    drawComparisonLayers();
+    drawComparisonLayers(true);
     $('legend-title').textContent = `Primary · ${active.title}`;
     $('legend-title').hidden = false;
     const container = $('kpi-comparison-legends');
@@ -830,7 +835,7 @@ function renderModes(preferred, preserveSelection = false, preferredGroup = 0) {
 function removeWorkbook(index) {
   const [removed] = surveys.splice(index, 1);
   selectedWorkbooks?.delete(removed);
-  if (selectedWorkbooks?.size === surveys.length) selectedWorkbooks = null;
+  if (!surveys.length) selectedWorkbooks = null;
   renderSurvey(false);
   sourceStatus('status', `Removed ${removed.filename}. ${surveys.length
     ? `${surveys.length} ${surveys.length === 1 ? 'workbook' : 'workbooks'} remaining.`
@@ -944,7 +949,7 @@ function updateExplorerWorkbooks() {
 }
 
 function renderExplorerWorkbooks() {
-  $('explorer-workbooks').hidden = surveys.length < 2 && !selectedWorkbooks;
+  $('explorer-workbooks').hidden = surveys.length < 2 && selectedWorkbooks?.size !== 0;
   workbookChoices.replaceChildren(...surveys.map((survey, index) => {
     const label = document.createElement('label');
     label.className = 'checkbox-label';
@@ -1022,7 +1027,9 @@ $('files').addEventListener('change', async event => {
     $('issues').hidden = !issues.length;
     if (imported.length) {
       const placed = assignPlans(imported, plans);
+      const firstImport = !surveys.length;
       surveys = [...surveys, ...orderWorkbookBatch(imported)];
+      if (firstImport) selectedWorkbooks = new Set([surveys[0]]);
       renderSurvey();
       if (placed) sourceStatus('plan-status', `${placed} ${placed === 1 ? 'workbook' : 'workbooks'} placed on imported floor plans.`);
       if ($('keep-imports').checked) await persistImports();
@@ -1520,7 +1527,7 @@ async function restoreWorkspace({ imports, view }) {
   active = undefined;
   mapPlan = undefined;
   ({ surveys, snapshots, plans } = imports);
-  selectedWorkbooks = view.workbookSelection && view.workbookSelection.length < surveys.length
+  selectedWorkbooks = view.workbookSelection
     ? new Set(view.workbookSelection.map(index => surveys[index])) : null;
   $('location').value = view.location;
   chosenBasemap = [...$('basemap').options].some(option => option.value === view.basemap && !option.disabled)

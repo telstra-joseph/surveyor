@@ -337,8 +337,11 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
 .leaflet-kpi-comparison-pane { z-index: 450; pointer-events: none; }
 .kpi-comparison-canvas { position: absolute; inset: 0 auto auto 0; }
 #kpi-comparison { margin-block: 0 .65rem; }
-#kpi-comparison-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 0 .75rem; }
-.kpi-comparison-offsets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; margin-block-end: .45rem; }
+.kpi-comparison-table { width: auto; max-width: 100%; }
+.kpi-comparison-table th, .kpi-comparison-table td { vertical-align: middle; overflow-wrap: anywhere; }
+.kpi-comparison-offsets { display: grid; grid-template-columns: repeat(2, minmax(0, 4.5rem)); gap: .55rem; width: max-content; max-width: 100%; }
+.kpi-comparison-offsets label { margin: 0; }
+.kpi-comparison-offsets input { padding-inline: .35rem; }
 #kpi-comparison-legends section { border-block-start: 1px solid var(--line); padding-block-start: .65rem; margin-block-start: .65rem; }
 #kpi-comparison-legends ul { padding-inline-start: 0; list-style: none; }
 #kpi-comparison-legends .swatch { display: inline-block; width: .75rem; vertical-align: middle; margin-inline-end: .4rem; }

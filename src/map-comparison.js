@@ -12,7 +12,7 @@ export function previewSamples(features) {
 }
 
 export function comparisonOffset(index) {
-  return [0, -12 * (index + 1)];
+  return [0, -10 * (index + 1)];
 }
 
 export function sampleIdentity({ DEVICE, LOG_ROW }) {

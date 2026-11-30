@@ -14,9 +14,9 @@ const lte = `SiteID,Latitude,Longitude,Sector_ID,DL_EARFCN,PCI,ECI,Cell_Name
 far,-35,153,B,1725,8,987,Far LTE
 near,-32.8,151.6,A,1725,8,123,`;
 
-test('comparison slots stack directly above the original positions', () => {
+test('default comparison slots stack one marker width above each other', () => {
   const slots = Array.from({ length: 25 }, (_, index) => comparisonOffset(index));
-  assert.ok(slots.every(([x, y], index) => x === 0 && y <= (slots[index - 1]?.[1] ?? 0) - 10));
+  assert.ok(slots.every(([x, y], index) => x === 0 && y === (slots[index - 1]?.[1] ?? 0) - 10));
 });
 
 test('comparison layers retain workbook row identities and coordinates while using KPI colours', () => {

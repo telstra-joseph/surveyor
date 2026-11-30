@@ -325,6 +325,7 @@ export function createMapView(element, selector, reportError, capture = false, {
   const markerEditor = L.layerGroup();
   const comparisonPane = capture ? null : map.createPane('kpi-comparison', map.getPane('norotatePane'));
   let comparisonCanvas, comparisonContext, comparisonFrame, comparisonLayers = [], comparisonFilter;
+  let hasOffscreenComparison = false;
   function drawComparisons() {
     cancelAnimationFrame(comparisonFrame);
     comparisonFrame = undefined;
@@ -342,12 +343,15 @@ export function createMapView(element, selector, reportError, capture = false, {
     ctx.clearRect(0, 0, width, height);
     ctx.globalAlpha = sampleOpacity;
     let left = width, top = height, right = 0, bottom = 0;
+    hasOffscreenComparison = false;
     for (const { points, offset: [dx, dy] } of comparisonLayers) {
+      let visible = false;
       for (const { coords, color, sample } of points) {
         if (comparisonFilter && !comparisonFilter.has(sample)) continue;
         const point = map.latLngToContainerPoint(L.GeoJSON.coordsToLatLng(coords));
         const x = point.x + dx, y = point.y + dy;
         if (x <= -sampleRadius || x >= width + sampleRadius || y <= -sampleRadius || y >= height + sampleRadius) continue;
+        visible = true;
         left = Math.min(left, x - sampleRadius);
         top = Math.min(top, y - sampleRadius);
         right = Math.max(right, x + sampleRadius);
@@ -357,6 +361,7 @@ export function createMapView(element, selector, reportError, capture = false, {
         ctx.arc(x, y, sampleRadius, 0, 2 * Math.PI);
         ctx.fill();
       }
+      if (points.length && !visible) hasOffscreenComparison = true;
     }
     if (left < right && top < bottom) return {
       left: Math.max(0, left), top: Math.max(0, top), right: Math.min(width, right), bottom: Math.min(height, bottom),
@@ -365,7 +370,7 @@ export function createMapView(element, selector, reportError, capture = false, {
   function scheduleComparisons() {
     if (comparisonCanvas && comparisonFrame === undefined) comparisonFrame = requestAnimationFrame(drawComparisons);
   }
-  function setComparisons(layers, filter) {
+  function setComparisons(layers, filter, fitIfHidden = false) {
     comparisonLayers = layers;
     comparisonFilter = filter;
     if (!layers.length) {
@@ -383,7 +388,12 @@ export function createMapView(element, selector, reportError, capture = false, {
       canvas.setAttribute('aria-hidden', 'true');
       comparisonPane.append(canvas);
     }
+    if (fitIfHidden) map.invalidateSize();
     drawComparisons();
+    if (fitIfHidden && !filter && hasOffscreenComparison) {
+      fit([], true);
+      drawComparisons();
+    }
   }
   if (!capture) map.on('move zoom zoomend resize rotate', scheduleComparisons);
   if (!capture) {
@@ -535,9 +545,22 @@ export function createMapView(element, selector, reportError, capture = false, {
     return { type, features: previewSamples(features) };
   }
   // Fit the real points in the rotated screen frame; a rotated lat/lng box would leave the view zoomed out.
-  function fit(linkedCells = []) {
+  function fit(linkedCells = [], immediate = false) {
     map.invalidateSize();
     const points = capture && floorPlan ? [] : [...fitPoints];
+    let offsetX = 0, offsetY = 0;
+    for (const { points: samples, offset: [dx, dy] } of comparisonLayers) {
+      let included = false;
+      for (const { coords, sample } of samples) {
+        if (comparisonFilter && !comparisonFilter.has(sample)) continue;
+        points.push(coords);
+        included = true;
+      }
+      if (included) {
+        offsetX = Math.max(offsetX, Math.abs(dx) + sampleRadius);
+        offsetY = Math.max(offsetY, Math.abs(dy) + sampleRadius);
+      }
+    }
     markerEditor.eachLayer(layer => {
       if (layer instanceof L.Marker) {
         const { lng, lat } = layer.getLatLng();
@@ -567,13 +590,14 @@ export function createMapView(element, selector, reportError, capture = false, {
     }
     const size = map.getSize();
     const padding = Math.min(Math.max(20, cellPadding), Math.min(size.x, size.y) / 3);
-    const room = size.subtract([2 * padding, 2 * padding]);
+    const room = size.subtract([2 * Math.min(Math.max(padding, offsetX), size.x / 3),
+      2 * Math.min(Math.max(padding, offsetY), size.y / 3)]);
     const scale = Math.min(room.x / Math.max(maxX - minX, 1e-9), room.y / Math.max(maxY - minY, 1e-9));
     const snap = map.options.zoomSnap || 1;
     const zoom = Math.max(map.getMinZoom(), Math.min(Math.floor(map.getScaleZoom(scale, 0) / snap) * snap, planar ? 10 : floorPlan ? 20 : 16));
     const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
     map.setView(map.unproject([cx * cos + cy * sin, cy * cos - cx * sin], 0), zoom,
-      { animate: capture || markerEditor.getLayers().length ? false : undefined });
+      { animate: immediate || capture || markerEditor.getLayers().length ? false : undefined });
   }
   function setFloorPlan(plan) {
     if (floorPlan?.plan === plan) return;
