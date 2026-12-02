@@ -5,6 +5,7 @@ import { sortableList } from './sortable-list.js';
 
 const steps = ['Choose workbooks', 'Choose KPIs', 'Customise PowerPoint', 'Arrange report sections'];
 const kpiOrderStorageKey = 'surveyor-report-kpi-order';
+const cellIdentityKeys = new Set(['LTE_Uu_RRC_ECI', 'NR_RRC_CellAccessRelatedInfo_cellIdentity_0']);
 const checkbox = (value, label, checked, number = '') => `<label class="checkbox-label">
   ${number ? `<strong>${number}</strong>` : ''}
   <input type="checkbox" value="${escapeMarkup(String(value))}" ${checked ? 'checked' : ''}>
@@ -19,9 +20,12 @@ const moveButtons = (name, index, count) => `<div class="actions">
 </div>`;
 
 export function defaultReportKpiOrder(keys) {
+  const metrics = keys.filter(key => !cellIdentityKeys.has(key));
   const isNr = key => /^(?:5G[\s_-]+)?NR(?:[\s_-]|$)/i.test(key);
-  const firstNr = keys.findIndex(isNr);
-  return firstNr < 0 ? keys : [...keys.slice(0, firstNr), ...keys.slice(firstNr).filter(isNr), ...keys.slice(firstNr).filter(key => !isNr(key))];
+  const firstNr = metrics.findIndex(isNr);
+  const ordered = firstNr < 0 ? metrics :
+    [...metrics.slice(0, firstNr), ...metrics.slice(firstNr).filter(isNr), ...metrics.slice(firstNr).filter(key => !isNr(key))];
+  return [...ordered, ...keys.filter(key => cellIdentityKeys.has(key))];
 }
 
 export function applySavedKpiOrder(keys, saved) {
@@ -31,10 +35,16 @@ export function applySavedKpiOrder(keys, saved) {
 
 export function parseSavedKpiLayout(text) {
   const stored = JSON.parse(text ?? '[]');
-  const { order, excluded } = Array.isArray(stored) ? { order: stored, excluded: [] } : stored ?? {};
+  const { order, excluded } = Array.isArray(stored)
+    ? { order: stored, excluded: stored.filter(key => cellIdentityKeys.has(key)) }
+    : stored ?? {};
   const isKeyList = list => Array.isArray(list) && list.every(key => typeof key === 'string');
   if (!isKeyList(order) || !isKeyList(excluded)) throw new Error('Invalid saved layout.');
   return { order, excluded };
+}
+
+export function excludedReportKpiKeys({ order, excluded }) {
+  return new Set([...excluded, ...[...cellIdentityKeys].filter(key => !order.includes(key))]);
 }
 
 export function groupReportFloors(surveys, order) {
@@ -301,7 +311,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
     }
     kpiOrder = applySavedKpiOrder([...new Set(metrics().map(metric => metric.key))], savedKpiLayout.order);
     selected = new Set(order);
-    excludedKeys = new Set(savedKpiLayout.excluded);
+    excludedKeys = excludedReportKpiKeys(savedKpiLayout);
     overrides = new Map();
     floorSections = true;
     floorOrder = [];

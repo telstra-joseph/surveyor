@@ -9,7 +9,7 @@ import { mapFeatures } from '../src/geo.js';
 import { mapImage, stackImages } from '../src/image-export.js';
 import { parseWorkbook } from '../src/survey.js';
 import { orderWorkbookBatch, workerRequest } from '../src/workers.js';
-import { applySavedKpiOrder, customReportSections, defaultReportKpiOrder, groupReportFloors, parseSavedKpiLayout } from '../src/report-options.js';
+import { applySavedKpiOrder, customReportSections, defaultReportKpiOrder, excludedReportKpiKeys, groupReportFloors, parseSavedKpiLayout } from '../src/report-options.js';
 import { parseWorkspace, workspaceSnapshot } from '../src/workspace.js';
 
 test('portable workspaces preserve workbook order, floor assignments, snapshots and view settings', async () => {
@@ -146,6 +146,28 @@ test('groups NR KPIs at the first NR entry while preserving order within both gr
   assert.deepEqual(defaultReportKpiOrder(['Technology_Mode', 'NR_UE_PCI_0', 'LTE_UE_RSRP', '5G NR SS-SINR', 'App_Throughput_DL']), [
     'Technology_Mode', 'NR_UE_PCI_0', '5G NR SS-SINR', 'LTE_UE_RSRP', 'App_Throughput_DL',
   ]);
+});
+
+test('puts cell identity KPIs after measurement KPIs and leaves them unchecked by default', () => {
+  const lte = 'LTE_Uu_RRC_ECI';
+  const nr = 'NR_RRC_CellAccessRelatedInfo_cellIdentity_0';
+  const keys = [nr, 'LTE_UE_RSRP', lte, 'NR_UE_PCI_0', 'LTE_UE_PCI', 'NR_UE_SINR_0'];
+  const layout = parseSavedKpiLayout(null);
+  assert.deepEqual(applySavedKpiOrder(keys, layout.order), [
+    'LTE_UE_RSRP', 'NR_UE_PCI_0', 'NR_UE_SINR_0', 'LTE_UE_PCI', nr, lte,
+  ]);
+  const excluded = excludedReportKpiKeys(layout);
+  assert.deepEqual(keys.filter(key => excluded.has(key)), [nr, lte]);
+});
+
+test('keeps saved cell identity selections but does not opt in from an order-only layout', () => {
+  const lte = 'LTE_Uu_RRC_ECI';
+  const nr = 'NR_RRC_CellAccessRelatedInfo_cellIdentity_0';
+  const saved = parseSavedKpiLayout(JSON.stringify({ order: [lte, 'LTE_UE_RSRP'], excluded: ['LTE_UE_RSRP'] }));
+  assert.deepEqual(applySavedKpiOrder([nr, 'LTE_UE_RSRP', lte], saved.order), [lte, 'LTE_UE_RSRP', nr]);
+  assert.deepEqual(excludedReportKpiKeys(saved), new Set(['LTE_UE_RSRP', nr]));
+  const legacy = parseSavedKpiLayout(JSON.stringify([lte]));
+  assert.deepEqual(excludedReportKpiKeys(legacy), new Set([lte, nr]));
 });
 
 test('orders a batch numerically by workbook UE, preserving ties and placing unidentified logs last', () => {
