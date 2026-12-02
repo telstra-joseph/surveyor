@@ -356,10 +356,10 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
 .kpi-comparison-table { width: 100%; table-layout: fixed; }
 .kpi-comparison-table thead th:last-child { width: 65%; width: min(13rem, 65cqi); }
 .kpi-comparison-table th, .kpi-comparison-table td { vertical-align: middle; }
-.kpi-comparison-table .checkbox-label span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kpi-comparison-table .checkbox-label span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
 .kpi-comparison-offsets { display: flex; align-items: center; gap: .55rem; }
 .kpi-comparison-offsets label { display: flex; align-items: center; gap: .35rem; min-width: 0; margin: 0; }
-.kpi-comparison-offsets input { width: 4.5rem; min-width: 0; padding-inline: .35rem; }
+.kpi-comparison-offsets input { width: 4.5rem; min-width: 0; padding-inline: .35rem; font-weight: 400; }
 #kpi-comparison-legends section { border-block-start: 1px solid var(--line); padding-block-start: .65rem; margin-block-start: .65rem; }
 #kpi-comparison-legends ul { padding-inline-start: 0; list-style: none; }
 #kpi-comparison-legends .swatch { display: inline-block; width: .75rem; vertical-align: middle; margin-inline-end: .4rem; }
