@@ -57,7 +57,8 @@ export const formatMetricValue = (key, value) => {
   const unit = metricUnit(key);
   return `${format(isThroughput(key) ? value / 1000 : value)}${unit ? ` ${unit}` : ''}`;
 };
-export const deviceName = survey => survey.profile || survey.filename.replace(/\.xlsx$/i, '');
+export const workbookName = survey => survey.displayName || survey.filename;
+export const deviceName = survey => survey.displayName || survey.profile || survey.filename.replace(/\.xlsx$/i, '');
 const shorten = (value, limit) => value.length > limit ? `${value.slice(0, limit - 1)}…` : value;
 const throughputBound = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)/g;
 const throughputRange = /^(?:[<>≤≥]=?\s*)?[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:\s+to\s+[+-]?(?:\d+(?:\.\d+)?|\.\d+))?$/i;

@@ -1,5 +1,5 @@
 import './style.css';
-import { binsPerPage, callDropKey, chart, datasets, deviceName, dropSeriesLegend, escapeMarkup, format, groupDatasets, hasMappedSamples, legend, legendImage, mapEventLegendEntry, markLimit, metricName, modes, sourceTable, toSvg } from './charts.js';
+import { binsPerPage, callDropKey, chart, datasets, deviceName, dropSeriesLegend, escapeMarkup, format, groupDatasets, hasMappedSamples, legend, legendImage, mapEventLegendEntry, markLimit, metricName, modes, sourceTable, toSvg, workbookName } from './charts.js';
 import { mapLegendEntryLabel, mapLegendExportEntry, mapLegendFilter, mapPointLegend } from './map-colors.js';
 import { importFiles, orderWorkbookBatch, workerRequest } from './workers.js';
 import { cellDescription, createMapView } from './map-view.js';
@@ -321,7 +321,7 @@ function controls() {
   $('report').disabled = importing || reporting || !surveys.length;
   $('clear').disabled = importing || reporting || !surveys.length;
   $('clear').hidden = !surveys.length;
-  for (const control of $('source-list').querySelectorAll('button, select')) control.disabled = importing || reporting;
+  for (const control of $('source-list').querySelectorAll('button, select, .workbook-name input[type="text"]')) control.disabled = importing || reporting;
   if ((importing || reporting) && editingMarkers) stopMarkerEditing();
   $('edit-markers').disabled = importing || reporting || editingMarkers;
 }
@@ -775,7 +775,7 @@ function syncMarkerEditor() {
   markerPaths = mapPlan ? [{ path: mapPlan, name: mapPlan.name }] : active.items.flatMap(({ index }) => {
     const { sourceIndex } = active.views[index];
     const survey = surveys[sourceIndex];
-    return survey.outdoorPath ? [{ path: survey.outdoorPath, name: `${sourceIndex + 1} · ${survey.filename}` }] : [];
+    return survey.outdoorPath ? [{ path: survey.outdoorPath, name: `${sourceIndex + 1} · ${workbookName(survey)}` }] : [];
   });
   markerPaths = markerPaths.filter(({ path }) => path.markers.length);
   $('edit-markers').hidden = !markerPaths.length;
@@ -997,7 +997,7 @@ function removeWorkbook(index) {
   selectedWorkbooks?.delete(removed);
   if (!surveys.length) selectedWorkbooks = null;
   renderSurvey(false);
-  sourceStatus('status', `Removed ${removed.filename}. ${surveys.length
+  sourceStatus('status', `Removed ${workbookName(removed)}. ${surveys.length
     ? `${surveys.length} ${surveys.length === 1 ? 'workbook' : 'workbooks'} remaining.`
     : 'No workbooks imported.'}`);
   const buttons = $('source-list').querySelectorAll('button[data-remove]');
@@ -1006,14 +1006,18 @@ function removeWorkbook(index) {
 }
 
 const rowSurvey = new WeakMap();
+const workbookDescription = survey => survey.displayName || `${deviceName(survey)} · ${survey.filename}`;
+
 function updateWorkbookRow(row, index) {
   const survey = rowSurvey.get(row);
   const position = index + 1;
+  const name = workbookName(survey);
   row.querySelector('.workbook-position').textContent = position;
-  row.querySelector('[data-sort-handle]')?.setAttribute('aria-label', `Reorder workbook ${position}: ${survey.filename}`);
-  row.querySelector('[data-remove]').setAttribute('aria-label', `Remove workbook ${position}: ${survey.filename}`);
+  row.querySelector('[data-sort-handle]')?.setAttribute('aria-label', `Reorder workbook ${position}: ${name}`);
+  row.querySelector('[data-remove]').setAttribute('aria-label', `Remove workbook ${position}: ${name}`);
   const planLabel = row.querySelector('.plan-select > .visually-hidden');
-  if (planLabel) planLabel.textContent = `Floor plan for workbook ${position}: ${survey.filename}`;
+  if (planLabel) planLabel.textContent = `Floor plan for workbook ${position}: ${name}`;
+  row.querySelector('[data-sort-select]')?.setAttribute('aria-label', `Select workbook to move: ${name}`);
 }
 
 const workbookSort = sortableList($('source-list'), (row, rows, group) => {
@@ -1023,12 +1027,79 @@ const workbookSort = sortableList($('source-list'), (row, rows, group) => {
   const first = rows.indexOf(group[0]) + 1;
   sourceStatus('status', group.length > 1
     ? `Moved ${group.length} workbooks to positions ${first}–${first + group.length - 1}.`
-    : `${rowSurvey.get(row).filename} moved to position ${first}.`);
+    : `${workbookName(rowSurvey.get(row))} moved to position ${first}.`);
   persistIfKept();
 }, {
   scroll: document.scrollingElement,
   blocked: () => importing || reporting,
 });
+
+function addWorkbookNameEditor(container, description, row, survey) {
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.required = true;
+  input.setAttribute('aria-label', `Workbook name for ${survey.filename}`);
+  const edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = 'workbook-rename';
+  edit.innerHTML = `<svg width="18" height="18" aria-hidden="true"><use href="#pencil-glyph"/></svg>`;
+  const icon = edit.querySelector('use');
+  const nameLabel = description.closest('label') || description;
+
+  function showEditor(editing) {
+    container.classList.toggle('is-renaming', editing);
+    input.hidden = !editing;
+    description.hidden = editing;
+    description.textContent = workbookDescription(survey);
+    description.title = survey.displayName ? `${description.textContent}\n${survey.filename}` : description.textContent;
+    icon.setAttribute('href', editing ? '#save-glyph' : '#pencil-glyph');
+    edit.setAttribute('aria-label', `${editing ? 'Save name for' : 'Rename'} ${workbookName(survey)}`);
+    edit.title = editing ? 'Save workbook name' : 'Rename workbook';
+  }
+
+  function saveName() {
+    const name = input.value.trim();
+    input.setCustomValidity(name ? '' : 'Enter a workbook name.');
+    if (!input.reportValidity()) return;
+    if (name !== workbookName(survey)) {
+      survey.displayName = name;
+      positioned.delete(survey);
+      const index = surveys.indexOf(survey);
+      updateWorkbookRow(row, index);
+      const choice = $('explorer-workbook-list').children[index];
+      choice.title = choice.lastElementChild.textContent = workbookDescription(survey);
+      renderChart(true);
+      persistIfKept();
+      sourceStatus('status', `Workbook renamed to ${name}.`);
+    }
+    showEditor(false);
+    edit.focus();
+  }
+
+  edit.addEventListener('click', () => {
+    if (!input.hidden) {
+      saveName();
+      return;
+    }
+    input.value = workbookName(survey);
+    input.setCustomValidity('');
+    showEditor(true);
+    input.focus();
+    input.select();
+  });
+  input.addEventListener('input', () => input.setCustomValidity(''));
+  input.addEventListener('keydown', event => {
+    if (event.isComposing || !['Enter', 'Escape'].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === 'Enter') saveName();
+    else {
+      showEditor(false);
+      edit.focus();
+    }
+  });
+  nameLabel.after(input, edit);
+  showEditor(false);
+}
 
 function renderWorkbookList() {
   workbookSort.cancel();
@@ -1039,10 +1110,10 @@ function renderWorkbookList() {
     const description = document.createElement('span');
     const button = document.createElement('button');
     rowSurvey.set(item, survey);
+    description.className = 'workbook-name-text';
     position.className = 'workbook-position';
     item.append(position);
     label.className = 'workbook-name';
-    description.textContent = `${deviceName(survey)} · ${survey.filename}`;
     if (surveys.length > 1) {
       const handle = document.createElement('button');
       handle.type = 'button';
@@ -1061,6 +1132,7 @@ function renderWorkbookList() {
       selection.append(checkbox, description);
       label.append(selection);
     } else label.append(description);
+    addWorkbookNameEditor(label, description, item, survey);
     button.type = 'button';
     button.className = 'danger-action';
     button.dataset.remove = '';
@@ -1177,7 +1249,7 @@ function renderExplorerWorkbooks() {
     const text = document.createElement('span');
     const position = document.createElement('strong');
     position.textContent = index + 1;
-    text.textContent = `${deviceName(survey)} · ${survey.filename}`;
+    text.textContent = workbookDescription(survey);
     label.title = text.textContent;
     label.append(position, choice, text);
     return label;

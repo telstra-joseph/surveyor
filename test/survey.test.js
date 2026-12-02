@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
-import { binsPerPage, callDropKey, chart, datasets, groupDatasets, legend, samplePoints, sourceTable, toSvg } from '../src/charts.js';
+import { binsPerPage, callDropKey, chart, datasets, groupDatasets, legend, samplePoints, sourceTable, toSvg, workbookName } from '../src/charts.js';
 import { makeReport } from '../src/report.js';
 import { reportPointLegend } from '../src/report-labels.js';
 import { mapFeatures } from '../src/geo.js';
@@ -31,6 +31,14 @@ test('portable workspaces preserve workbook order, floor assignments, snapshots 
     theme: 'dark', outdoorBearing: 12, values: { 'image-format': 'png' }, checks: { 'show-sites': false },
   });
   assert.deepEqual(parseWorkspace(JSON.stringify(saved)), saved);
+  const renamed = structuredClone(saved);
+  renamed.imports.surveys[0].displayName = 'Street level';
+  const [restored] = parseWorkspace(JSON.stringify(renamed)).imports.surveys;
+  assert.equal(restored.filename, first.filename);
+  assert.equal(workbookName(restored), 'Street level');
+  assert.equal(datasets([restored], 'LTE_UE_RSRP', 'series')[0].name, 'Street level');
+  renamed.imports.surveys[0].displayName = ' ';
+  assert.throws(() => parseWorkspace(JSON.stringify(renamed)), /invalid workbooks/);
   const withOutdoorPath = structuredClone(saved);
   withOutdoorPath.imports.surveys[1].outdoorPath = { filename: 'Walk.mrk', markers: [[151, -32], [152, -33]] };
   assert.deepEqual(parseWorkspace(JSON.stringify(withOutdoorPath)), withOutdoorPath);

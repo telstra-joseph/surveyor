@@ -1,4 +1,4 @@
-import { escapeMarkup } from './charts.js';
+import { escapeMarkup, workbookName } from './charts.js';
 import { thresholdProfile, thresholdRange, validateThresholds } from './map-thresholds.js';
 import { reportMetricName } from './report-labels.js';
 import { sortableList } from './sortable-list.js';
@@ -98,7 +98,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
   };
   const editableKeys = () => [...new Set(metrics().filter(metric =>
     !excludedKeys.has(metric.key) && metric.geoCount && thresholdProfile(metric.key)).map(metric => metric.key))];
-  const workbookName = i => `workbook ${i + 1}: ${surveys[i].filename}`;
+  const workbookLabel = i => `workbook ${i + 1}: ${workbookName(surveys[i])}`;
   const hasFloorPlans = () => order.some(i => surveys[i].planId != null);
   const floors = () => {
     const groups = groupReportFloors(surveys, order);
@@ -152,7 +152,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
     const custom = floorSections && !hasFloorPlans();
     const items = floorSections ? floors().map(floor => ({
       name: floorName(floor), description: `${floor.workbookIndexes.length} ${floor.workbookIndexes.length === 1 ? 'workbook' : 'workbooks'}`,
-    })) : order.map(id => ({ name: workbookName(id), number: id + 1, filename: surveys[id].filename }));
+    })) : order.map(id => ({ name: workbookLabel(id), number: id + 1, label: workbookName(surveys[id]) }));
     content.innerHTML = `<label>PowerPoint layout
       <select id="report-layout">
         <option value="sections"${floorSections ? ' selected' : ''}>${hasFloorPlans() ? 'One section per floor plan' : 'User-defined custom'}</option>
@@ -160,8 +160,8 @@ export function reportOptions(openButton, getSurveys, onExport) {
       </select></label>
       ${addDividers ? '<p class="report-hint">To compare workbooks by KPI, go back and turn off divider slides.</p>' : ''}
       ${custom ? renderCustomSections() : `${floorSections ? '' : '<p class="report-hint">Move workbooks up or down to set their order within the comparisons.</p>'}
-      <ol class="report-order">${items.map(({ name, description, number, filename }, i) => `<li tabindex="-1">
-        <span>${number ? `<strong>${number}</strong> · ${escapeMarkup(filename)}` : `${escapeMarkup(name)} · ${description}`}</span>${moveButtons(name, i, items.length)}
+      <ol class="report-order">${items.map(({ name, description, number, label }, i) => `<li tabindex="-1">
+        <span>${number ? `<strong>${number}</strong> · ${escapeMarkup(label)}` : `${escapeMarkup(name)} · ${description}`}</span>${moveButtons(name, i, items.length)}
       </li>`).join('')}</ol>`}`;
   }
 
@@ -176,7 +176,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
           aria-label="Remove section ${id}">Remove</button>` : ''}
       </li>`).join('')}</ol>
       <p class="report-hint">Assign each workbook to a section. Empty sections are skipped.</p>
-      ${order.map(workbook => `<label><strong>${workbook + 1}</strong> · ${escapeMarkup(surveys[workbook].filename)}
+      ${order.map(workbook => `<label><strong>${workbook + 1}</strong> · ${escapeMarkup(workbookName(surveys[workbook]))}
         <select data-workbook-section="${workbook}">${customSections.map(section => `<option value="${section.id}"
           ${section.id === (customAssignments.get(workbook) ?? fallback) ? 'selected' : ''}>${escapeMarkup(customTitle(section))}</option>`).join('')}</select>
       </label>`).join('')}`;
@@ -190,7 +190,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
       ${step === 1 ? '<button type="button" data-save-kpi-layout>Save as default layout</button>' : ''}
     </div>${step === 0
       ? `<div class="report-choices" role="group" aria-label="Workbooks">${surveys.map((_, i) =>
-        checkbox(i, surveys[i].filename, selected.has(i), i + 1)).join('')}</div>`
+        checkbox(i, workbookName(surveys[i]), selected.has(i), i + 1)).join('')}</div>`
       : `<span id="report-kpi-order-hint" hidden>Use the Up or Down arrow key to move this KPI or the selected group.</span>
         <ol class="report-order report-kpi-order sortable-list" aria-label="KPIs">${keys.map(key => {
           const name = reportMetricName(key);
@@ -449,7 +449,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
         floorOrder = groups.map(({ id }) => id);
         [floorOrder[i], floorOrder[position]] = [floorOrder[position], floorOrder[i]];
       } else {
-        name = workbookName(order[i]);
+        name = workbookLabel(order[i]);
         [order[i], order[position]] = [order[position], order[i]];
       }
       renderOrder();

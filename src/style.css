@@ -69,6 +69,7 @@ p { color: var(--muted); margin-block: .6rem 1rem; }
 .source-intro { grid-column: 1 / -1; }
 .source #location { display: block; min-height: var(--button-size); padding-block: .25rem; line-height: 1.25; }
 .source :is(.workbooks .checkbox-label, .location .actions, #clear-catalogs, #clear-plans) { margin-top: .45rem; }
+.workbooks :is(#workbooks-hint, #storage-status) { font-size: .875rem; }
 .source-feedback { grid-column: 1 / -1; }
 .source-feedback p { margin: 0; }
 #source-list { list-style: none; padding: 0; }
@@ -77,14 +78,44 @@ p { color: var(--muted); margin-block: .6rem 1rem; }
 #source-list span { overflow-wrap: anywhere; }
 #source-list button { flex: none; min-width: var(--button-size); padding: 0; font-size: 1.25rem; }
 #source-list li > span { flex: 1; }
-#source-list .workbook-name .checkbox-label { font-weight: inherit; }
+#source-list .workbook-name { display: flex; align-items: center; gap: .25rem; min-width: 0; }
+#source-list .workbook-name .checkbox-label { min-width: 0; font-weight: inherit; }
+#source-list .workbook-name input[type="text"] { min-width: 0; min-height: var(--button-size); padding-block: .25rem; }
+#source-list .workbook-rename { display: grid; place-items: center; border-color: transparent; background: transparent; }
+@media (hover: hover) {
+  #source-list li:not(:hover) .workbook-name:not(.is-renaming) .workbook-rename:not(:focus-visible) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  #source-list .workbook-name:not(.is-renaming) .workbook-rename:enabled:hover svg {
+    transform-origin: 20% 80%;
+    animation: workbook-scribble .45s ease-in-out infinite;
+  }
+  @keyframes workbook-scribble {
+    25% { transform: translate(-2px, 1px) rotate(-13deg); }
+    75% { transform: translate(2px, -1px) rotate(12deg); }
+  }
+}
 #source-list .plan-select { flex: 0 1 14rem; width: auto; margin: 0; }
 #source-list .plan-select select { width: 100%; font-weight: 400; }
 #source-list .plan-select select > button { color: inherit; font: inherit; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .actix-imports, .indoor-imports { border-top: 1px solid var(--line); padding-top: .8rem; }
-.indoor-imports { margin-top: .8rem; }
-.indoor-imports .hint { margin-block: .6rem; color: var(--muted, inherit); }
+.indoor-imports { --indoor-heading-indent: 1.05rem; margin-top: .8rem; }
+.indoor-imports > summary { display: grid; grid-template-columns: var(--indoor-heading-indent) auto; align-items: center; list-style: none; }
+.indoor-imports > summary::-webkit-details-marker { display: none; }
+.indoor-imports > summary::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-block: .32rem solid transparent;
+  border-inline-start: .55rem solid currentColor;
+}
+.indoor-imports[open] > summary::before { rotate: 90deg; }
+.indoor-imports[open] > summary:dir(rtl)::before { rotate: -90deg; }
+.indoor-imports > .hint { margin-block: .6rem; margin-inline-start: var(--indoor-heading-indent); font-size: .875rem; }
 #plan-list { list-style: none; padding: 0; }
 #plan-list li { display: flex; align-items: center; gap: .5rem; margin-block: .25rem; }
 #plan-list span { flex: 1; overflow-wrap: anywhere; }
@@ -464,7 +495,7 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
   padding: 0; border: 1px solid var(--line); border-radius: 1rem; color: var(--ink); background: var(--surface);
 }
 #report-dialog::backdrop, #workspace-dialog::backdrop { background: rgb(19 26 53 / .62); }
-#workspace-dialog { padding: 1.25rem; overflow: auto; }
+#workspace-dialog { --workspace-header-gap: .6rem; padding: 1.25rem; overflow: auto; }
 @media (prefers-reduced-motion: no-preference) {
   @supports (transition-behavior: allow-discrete) and (overlay: auto) {
     #workspace-dialog, #workspace-dialog::backdrop {
@@ -477,11 +508,16 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
     }
   }
 }
-.workspace-header { display: flex; align-items: start; justify-content: space-between; gap: .6rem; }
+.workspace-header { display: flex; align-items: start; justify-content: space-between; gap: var(--workspace-header-gap); }
 #workspace-dialog :is(h2, h3) { font-weight: 400; }
 .workspace-restore-heading { border-block-start: 1px solid var(--line); margin-block-start: 1rem; padding-block-start: 1rem; }
 .workspace-status { margin: 0; font-style: italic; }
 .workspace-status:not(:empty) { margin-block-start: .4rem; }
+#workspace-dialog p {
+  margin-inline-end: calc(var(--button-size) + var(--workspace-header-gap));
+  font-size: .875rem;
+  overflow-wrap: anywhere;
+}
 #workspace-dialog button:enabled:not(.danger-action):hover {
   background-color: var(--cream);
   border-color: var(--accent-ink);
@@ -548,8 +584,17 @@ footer { color: var(--muted); padding-block: .75rem 2rem; }
 @media (max-width: 38rem) {
   #workspace { inline-size: var(--button-size); padding-inline: 0; }
   #workspace > span { display: none; }
-  #source-list li { flex-wrap: wrap; }
-  #source-list li > span { flex-basis: calc(100% - 3ch - .5rem); min-width: 0; }
-  #source-list [data-sort-handle] + .workbook-name { flex-basis: calc(100% - 3ch - var(--button-size) - 1rem); }
+  #source-list li { gap: .25rem; font-size: .875rem; }
+  #source-list .workbook-position { min-width: 2ch; }
+  #source-list .workbook-name .checkbox-label { gap: .25rem; }
+  #source-list [data-sort-select] { margin: 0; }
+  #source-list .workbook-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #source-list .plan-select { flex: 0 1 22%; min-width: 0; }
+  #source-list .plan-select select { gap: .2rem; padding-inline: .3rem 1.4rem; background-position: right .2rem center; text-overflow: ellipsis; }
+  @supports (appearance: base-select) and selector(select::picker-icon) {
+    #source-list .plan-select select { padding-inline-end: .3rem; }
+    #source-list .plan-select select > button { min-width: 0; font-size: inherit; }
+    #source-list .plan-select selectedcontent { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  }
   .source, .filters { grid-template-columns: minmax(0, 1fr); }
 }

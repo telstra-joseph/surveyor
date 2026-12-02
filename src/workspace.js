@@ -38,6 +38,7 @@ export function validateWorkspace(value) {
   const planIds = new Set(imports.plans.map(({ id }) => id));
   if (planIds.size !== imports.plans.length) throw error('floor plan IDs');
   if (!arrayOf(imports.surveys, survey => record(survey) && string(survey.filename) &&
+      (survey.displayName === undefined || (string(survey.displayName) && survey.displayName.trim().length > 0)) &&
       (survey.profile === undefined || string(survey.profile)) && finite(survey.rows) &&
       (survey.planId === undefined || planIds.has(survey.planId)) && arrayOf(survey.days, string) &&
       (survey.outdoorPath === undefined || (record(survey.outdoorPath) && string(survey.outdoorPath.filename) &&
