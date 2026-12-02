@@ -1179,7 +1179,7 @@ function renderExplorerWorkbooks() {
     position.textContent = index + 1;
     text.textContent = `${deviceName(survey)} · ${survey.filename}`;
     label.title = text.textContent;
-    label.append(choice, position, text);
+    label.append(position, choice, text);
     return label;
   }));
   updateExplorerWorkbooks();

@@ -6,8 +6,9 @@ import { sortableList } from './sortable-list.js';
 const steps = ['Choose workbooks', 'Choose KPIs', 'Customise PowerPoint', 'Arrange report sections'];
 const kpiOrderStorageKey = 'surveyor-report-kpi-order';
 const checkbox = (value, label, checked, number = '') => `<label class="checkbox-label">
+  ${number ? `<strong>${number}</strong>` : ''}
   <input type="checkbox" value="${escapeMarkup(String(value))}" ${checked ? 'checked' : ''}>
-  ${number ? `<strong>${number}</strong>` : ''}<span>${escapeMarkup(label)}</span></label>`;
+  <span>${escapeMarkup(label)}</span></label>`;
 const moveArrow = down => `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
   <path ${down ? 'transform="rotate(180 12 12)"' : ''} d="M5 3h14M12 21V7m-5 5 5-5 5 5" fill="none"
     stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -98,20 +99,26 @@ export function reportOptions(openButton, getSurveys, onExport) {
   const floorName = floor => addDividers ? dividerName(floor) : floor.title;
 
   function renderCustomisation() {
-    content.innerHTML = `<h4><label class="checkbox-label"><input type="checkbox" id="report-add-dividers" ${addDividers ? 'checked' : ''}
-        aria-controls="report-divider-titles"> Section divider slides</label></h4>
-      <div id="report-divider-titles" ${addDividers ? '' : 'hidden'}>${hasFloorPlans() ? floors().map((floor, index) => `<label>
+    const hasPlans = hasFloorPlans();
+    content.innerHTML = `<div class="report-option">
+      <label class="checkbox-label"><input type="checkbox" id="report-add-dividers" ${addDividers ? 'checked' : ''}
+        aria-controls="report-divider-titles" aria-describedby="report-divider-hint"><span>Section divider slides</span></label>
+      <p class="report-hint" id="report-divider-hint">Add a slide before each section.${hasPlans ? '' : ' Name sections and assign workbooks in the next step.'}</p>
+      <div id="report-divider-titles" ${addDividers && hasPlans ? '' : 'hidden'}>${hasPlans ? floors().map((floor, index) => `<label>
         Divider title for <span data-divider-name>${escapeMarkup(dividerName(floor))}</span>
         <input type="text" maxlength="120" data-divider-title="${index}"
           value="${escapeMarkup(dividerTitles.get(floor.id) ?? floor.title)}">
-      </label>`).join('') : '<p>Name sections and assign workbooks in the next step.</p>'}</div>
-      <label class="checkbox-label"><input type="checkbox" id="report-smart-combined" ${smartCombined ? 'checked' : ''}>
-        Smart combined slides</label>
-      <p class="hint">Show up to four UEs together for the same KPI within a section. Maps and different chart types stay separate.</p>
+      </label>`).join('') : ''}</div>
+      </div>
+      <div class="report-option">
+        <label class="checkbox-label"><input type="checkbox" id="report-smart-combined" ${smartCombined ? 'checked' : ''}
+          aria-describedby="report-smart-combined-hint"><span>Smart combined slides</span></label>
+        <p class="report-hint" id="report-smart-combined-hint">Show up to four UEs together for the same KPI within a section. Maps and different chart types stay separate.</p>
+      </div>
       <h4>Map thresholds</h4>`;
     const keys = editableKeys();
     if (!keys.length) {
-      content.insertAdjacentHTML('beforeend', '<p>None of the selected KPIs have editable map thresholds.</p>');
+      content.insertAdjacentHTML('beforeend', '<p class="report-hint">None of the selected KPIs have editable map thresholds.</p>');
       return;
     }
     content.insertAdjacentHTML('beforeend', keys.map((key, index) => {
@@ -141,8 +148,8 @@ export function reportOptions(openButton, getSurveys, onExport) {
         <option value="sections"${floorSections ? ' selected' : ''}>${hasFloorPlans() ? 'One section per floor plan' : 'User-defined custom'}</option>
         <option value="comparison"${floorSections ? '' : ' selected'}${addDividers ? ' disabled' : ''}>Compare workbooks by KPI</option>
       </select></label>
-      ${addDividers ? '<p>To compare workbooks by KPI, go back and turn off divider slides.</p>' : ''}
-      ${custom ? renderCustomSections() : `${floorSections ? '' : '<p>Move workbooks up or down to set their order within the comparisons.</p>'}
+      ${addDividers ? '<p class="report-hint">To compare workbooks by KPI, go back and turn off divider slides.</p>' : ''}
+      ${custom ? renderCustomSections() : `${floorSections ? '' : '<p class="report-hint">Move workbooks up or down to set their order within the comparisons.</p>'}
       <ol class="report-order">${items.map(({ name, description, number, filename }, i) => `<li tabindex="-1">
         <span>${number ? `<strong>${number}</strong> · ${escapeMarkup(filename)}` : `${escapeMarkup(name)} · ${description}`}</span>${moveButtons(name, i, items.length)}
       </li>`).join('')}</ol>`}`;
@@ -158,7 +165,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
         ${customSections.length > 1 ? `<button type="button" data-remove-section="${id}" class="danger-action"
           aria-label="Remove section ${id}">Remove</button>` : ''}
       </li>`).join('')}</ol>
-      <p>Assign each workbook to a section. Empty sections are skipped.</p>
+      <p class="report-hint">Assign each workbook to a section. Empty sections are skipped.</p>
       ${order.map(workbook => `<label><strong>${workbook + 1}</strong> · ${escapeMarkup(surveys[workbook].filename)}
         <select data-workbook-section="${workbook}">${customSections.map(section => `<option value="${section.id}"
           ${section.id === (customAssignments.get(workbook) ?? fallback) ? 'selected' : ''}>${escapeMarkup(customTitle(section))}</option>`).join('')}</select>
@@ -174,12 +181,12 @@ export function reportOptions(openButton, getSurveys, onExport) {
     </div>${step === 0
       ? `<div class="report-choices" role="group" aria-label="Workbooks">${surveys.map((_, i) =>
         checkbox(i, surveys[i].filename, selected.has(i), i + 1)).join('')}</div>`
-      : `<p id="report-kpi-order-hint">Hold the left mouse button and drag across KPI rows, or use their Move checkboxes. Drag a selected handle or use its Up and Down arrow keys to move the group. The checkboxes next to KPI names still control what goes into the report.</p>
-        <ol class="report-order report-kpi-order sortable-list" aria-label="KPIs" aria-describedby="report-kpi-order-hint">${keys.map(key => {
+      : `<span id="report-kpi-order-hint" hidden>Use the Up or Down arrow key to move this KPI or the selected group.</span>
+        <ol class="report-order report-kpi-order sortable-list" aria-label="KPIs">${keys.map(key => {
           const name = reportMetricName(key);
           return `<li>
             <button type="button" data-sort-handle aria-label="Reorder ${escapeMarkup(name)}"
-              aria-keyshortcuts="ArrowUp ArrowDown"><span aria-hidden="true">&#8942;&#8942;</span></button>
+              aria-keyshortcuts="ArrowUp ArrowDown" aria-describedby="report-kpi-order-hint"><span aria-hidden="true">&#8942;&#8942;</span></button>
             ${checkbox(key, name, !excludedKeys.has(key))}
             <label class="checkbox-label kpi-move-choice">
               <input type="checkbox" data-sort-select aria-label="Select ${escapeMarkup(name)} to move">Move
@@ -335,7 +342,7 @@ export function reportOptions(openButton, getSurveys, onExport) {
     if (target.id === 'report-add-dividers') {
       addDividers = target.checked;
       if (addDividers) floorSections = true;
-      content.querySelector('#report-divider-titles').hidden = !addDividers;
+      content.querySelector('#report-divider-titles').hidden = !addDividers || !hasFloorPlans();
       return;
     }
     if (target.matches('[data-divider-title]')) {
