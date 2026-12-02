@@ -230,7 +230,7 @@ export async function makeReport({ location, surveys, keys, maps = [], sections,
           else addMapPage(title, map, map.plan && !sectionLabel ? `${label} | Floor plan: ${map.plan}` : label);
         } else {
           const charts = batch.map(({ chart: { item } }, index) => ({
-            ...item, tag: '', color: batch.length > 1 ? datasetColor(index) : item.color,
+            ...item, color: batch.length > 1 ? datasetColor(index) : item.color,
           }));
           addGroupPages(title, mode, charts, label, key === callDropKey && mode === 'series');
         }

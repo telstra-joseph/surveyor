@@ -193,7 +193,6 @@ export function chart(title, mode, items, page = 0) {
           const h = Math.max(2, bottom - yAt(value));
           rect(x - bar * .43, bottom - h, bar * .86, h, items[j].color);
         }
-        if (bar >= 14 && items[j].tag) text(items[j].tag, x, bottom + 12, 9, 'center');
       });
     });
     text('Workbook ranges or categories', (left + right) / 2, 365, 15, 'center', theme.ink);
@@ -216,8 +215,8 @@ export function chart(title, mode, items, page = 0) {
 }
 
 export function legend(title, items) {
-  return legendImage(title, items.map(({ color, tag, name }) => ({
-    color, label: `${tag}  ${shorten(name, items.length > 4 ? 43 : 93)}`,
+  return legendImage(title, items.map(({ color, name }) => ({
+    color, label: shorten(name, items.length > 4 ? 43 : 93),
   })));
 }
 

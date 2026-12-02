@@ -362,14 +362,14 @@ function renderTable() {
     heading.append(suffix);
   }
   $('table').innerHTML = mode === 'map'
-    ? table(['Device', 'Row', 'Longitude', 'Latitude', 'Value', 'Network', 'LTE association', 'NR association', 'Site link'],
+    ? table(['Workbook', 'Row', 'Longitude', 'Latitude', 'Value', 'Network', 'LTE association', 'NR association', 'Site link'],
       mapRows.map(({ geometry, properties: props }) => [
-        props.DEVICE, props.LOG_ROW, ...geometry.coordinates.map(String), props.CATEGORY || (props.VALUE == null ? null : sampleValue(props)), props.NETWORK,
+        props.WORKBOOK, props.LOG_ROW, ...geometry.coordinates.map(String), props.CATEGORY || (props.VALUE == null ? null : sampleValue(props)), props.NETWORK,
         cellDescription(props, 'L') || null, cellDescription(props, 'N') || null, '—',
       ]))
     : mode === 'series'
     ? table(['Device', 'Workbook row position', 'Value'], rows)
-    : table([mode === 'histogram' ? 'Range or category' : 'Statistic', ...items.map(item => `${item.tag} ${item.name}`)],
+    : table([mode === 'histogram' ? 'Range or category' : 'Statistic', ...items.map(({ name }) => name)],
       rows.map(({ label, values }) => [label, ...values]));
   if (mode === 'map') $('table').querySelectorAll('tbody tr').forEach((row, index) => {
     const sample = mapRows[index];
@@ -379,7 +379,7 @@ function renderTable() {
     button.className = 'source-map-button';
     button.innerHTML = mapGlyph;
     button.title = 'Show on map';
-    button.setAttribute('aria-label', `Show ${sample.properties.DEVICE} row ${sample.properties.LOG_ROW} on map`);
+    button.setAttribute('aria-label', `Show ${sample.properties.WORKBOOK} row ${sample.properties.LOG_ROW} on map`);
     button.addEventListener('click', () => {
       $('show-sites').checked = true;
       updateSiteControls();
@@ -419,7 +419,7 @@ function renderChart(preserveSelection = false) {
         continue;
       }
       rows.push(...item.data.slice(remainingOffset, remainingOffset + perPage - rows.length)
-        .map(([position, value]) => [`${item.tag} ${item.name}`, position, value]));
+        .map(([position, value]) => [item.name, position, value]));
       remainingOffset = 0;
       if (rows.length === perPage) break;
     }
@@ -446,7 +446,7 @@ function renderChart(preserveSelection = false) {
   updateImageLabels();
   if (isMap) renderLegend('Legend', []);
   else if (dropSeries) renderLegend('Legend', dropSeriesLegend(items));
-  else renderLegend('Legend', items.map(({ tag, name, color }) => ({ label: `${tag} ${name}`, color })));
+  else renderLegend('Legend', items.map(({ name, color }) => ({ label: name, color })));
   renderPagination();
   $('map-panel').hidden = !isMap;
   if (isMap) {
@@ -775,7 +775,7 @@ function syncMarkerEditor() {
   markerPaths = mapPlan ? [{ path: mapPlan, name: mapPlan.name }] : active.items.flatMap(({ index }) => {
     const { sourceIndex } = active.views[index];
     const survey = surveys[sourceIndex];
-    return survey.outdoorPath ? [{ path: survey.outdoorPath, name: `S${sourceIndex + 1} ${survey.filename}` }] : [];
+    return survey.outdoorPath ? [{ path: survey.outdoorPath, name: `${sourceIndex + 1} · ${survey.filename}` }] : [];
   });
   markerPaths = markerPaths.filter(({ path }) => path.markers.length);
   $('edit-markers').hidden = !markerPaths.length;
@@ -962,14 +962,15 @@ $('save-marker-edits').addEventListener('click', () => {
 });
 
 function renderGroups(preserveSelection = false, preferredGroup = 0) {
-  const groups = groupDatasets(datasets(explorerViews(), $('metric').value, $('mode').value));
+  const views = explorerViews();
+  const groups = groupDatasets(datasets(views, $('metric').value, $('mode').value));
   const select = $('workbook-group');
   select.replaceChildren();
   for (const items of groups) {
-    const first = items[0].tag;
-    const last = items.at(-1).tag;
+    const first = views[items[0].index].sourceIndex + 1;
+    const last = views[items.at(-1).index].sourceIndex + 1;
     const plan = items[0].plan && plans.find(item => item.id === items[0].plan);
-    select.add(new Option(`${first === last ? first : `${first}–${last}`}${plan ? ` · ${plan.name}` : ''}`));
+    select.add(new Option(`${first === last ? `Workbook ${first}` : `Workbooks ${first}–${last}`}${plan ? ` · ${plan.name}` : ''}`));
   }
   $('workbook-groups').hidden = groups.length <= 1;
   if (preferredGroup < groups.length) select.selectedIndex = preferredGroup;

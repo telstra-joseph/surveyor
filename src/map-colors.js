@@ -115,7 +115,7 @@ export function mapPointLegend(key, map, items) {
   if (map.thresholdLegend.length) return { title, entries: map.thresholdLegend, showCounts: isSignalQualityKpi(key) };
   if (map.valueLegend.length) return { title, entries: map.valueLegend };
   return { title: 'UE legend',
-    entries: map.samples.features.length ? items.map(({ tag, name, color }) => ({ value: tag, label: `${tag} ${name}`, color })) : [] };
+    entries: map.samples.features.length ? items.map(({ tag, name, color }) => ({ value: tag, label: name, color })) : [] };
 }
 
 export const channelValueLabel = (label, bands) => bands?.length

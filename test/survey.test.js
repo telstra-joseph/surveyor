@@ -525,8 +525,10 @@ test('separates SVG chart and legend and produces a PowerPoint package', async (
   const items = datasets(surveys, key, 'histogram');
   const visual = toSvg(chart('LTE RSRP', 'histogram', items, 1));
   assert.match(visual, new RegExp(`Range ${binsPerPage}`));
-  assert.doesNotMatch(visual, /Range 0|UE &lt;A&gt;/);
-  assert.match(toSvg(legend('LTE RSRP', items)), /UE &lt;A&gt;/);
+  assert.doesNotMatch(visual, /Range 0|UE &lt;A&gt;|\bS\d+\b/);
+  const keySvg = toSvg(legend('LTE RSRP', items));
+  assert.match(keySvg, /UE &lt;A&gt;/);
+  assert.doesNotMatch(keySvg, /\bS\d+\b/);
   const buffer = Buffer.from(await makeReport({ location: 'Test location', surveys, keys: [key] }));
   assert.equal(buffer.subarray(0, 4).toString('hex'), '504b0304');
   assert.ok(buffer.includes('ppt/slides/slide3.xml'));

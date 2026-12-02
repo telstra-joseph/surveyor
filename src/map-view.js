@@ -31,7 +31,7 @@ function samplePopup(props) {
   const details = props.KIND === 'Actix cell' ? {
     Network: props.RAT, 'Snapshot date': props.SNAPSHOT, Cell: props.CELL_ID, Site: props.SITE_ID, Sector: props.SECTOR, Match: props.MATCH,
   } : {
-    Workbook: props.WORKBOOK, Device: props.DEVICE, 'Log row': props.LOG_ROW, 'Survey date': props.SURVEYDAY,
+    Workbook: props.WORKBOOK, 'Log row': props.LOG_ROW, 'Survey date': props.SURVEYDAY,
     Network: props.NETWORK,
     Value: sampleValue(props),
     ...(props.KPI_BAND ? { 'KPI band': props.KPI_BAND } : {}),
