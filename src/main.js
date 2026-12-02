@@ -13,7 +13,7 @@ import { reportOptions } from './report-options.js';
 import { sortableList } from './sortable-list.js';
 import { mapWorkbook, validCoordinates } from './geo.js';
 import { affineTransform, georeferencePlan, positionSurvey } from './indoor.js';
-import { sampleIdentity } from './map-comparison.js';
+import { sampleIdentity, sampleValue } from './map-comparison.js';
 
 const $ = id => document.getElementById(id);
 const themeSwitch = $('theme-switch');
@@ -364,7 +364,7 @@ function renderTable() {
   $('table').innerHTML = mode === 'map'
     ? table(['Device', 'Row', 'Longitude', 'Latitude', 'Value', 'Network', 'LTE association', 'NR association', 'Site link'],
       mapRows.map(({ geometry, properties: props }) => [
-        props.DEVICE, props.LOG_ROW, ...geometry.coordinates.map(String), props.CATEGORY || props.VALUE, props.NETWORK,
+        props.DEVICE, props.LOG_ROW, ...geometry.coordinates.map(String), props.CATEGORY || (props.VALUE == null ? null : sampleValue(props)), props.NETWORK,
         cellDescription(props, 'L') || null, cellDescription(props, 'N') || null, '—',
       ]))
     : mode === 'series'
@@ -1113,6 +1113,8 @@ function renderSurvey(preferMap = true, rebuildSources = true, view) {
 
 const workbookChoices = $('explorer-workbook-list');
 const allWorkbooksChoice = $('explorer-workbooks-all');
+let isolatedWorkbook = null;
+let workbookViewUpdate;
 function updateExplorerWorkbooks() {
   const count = selectedWorkbooks?.size ?? surveys.length;
   $('explorer-workbook-count').textContent = `(${count} of ${surveys.length})`;
@@ -1122,20 +1124,54 @@ function updateExplorerWorkbooks() {
 }
 
 function renderExplorerWorkbooks() {
+  clearTimeout(workbookViewUpdate);
+  isolatedWorkbook = null;
   $('explorer-workbooks').hidden = surveys.length < 2 && selectedWorkbooks?.size !== 0;
   workbookChoices.replaceChildren(...surveys.map((survey, index) => {
     const label = document.createElement('label');
     label.className = 'checkbox-label';
     const choice = document.createElement('input');
+    let beforeClick;
+    let pointerToggle = false;
     choice.type = 'checkbox';
     choice.checked = !selectedWorkbooks || selectedWorkbooks.has(survey);
     choice.addEventListener('change', () => {
+      isolatedWorkbook = null;
       selectedWorkbooks ??= new Set(surveys);
       if (choice.checked) selectedWorkbooks.add(survey);
       else selectedWorkbooks.delete(survey);
       if (selectedWorkbooks.size === surveys.length) selectedWorkbooks = null;
-      updateExplorerWorkbooks();
-      renderExplorer(false);
+      clearTimeout(workbookViewUpdate);
+      if (pointerToggle) {
+        // Keep the row stationary until the browser has a chance to deliver a double-click.
+        workbookViewUpdate = setTimeout(syncExplorerWorkbookChoices, 500);
+      } else syncExplorerWorkbookChoices();
+      pointerToggle = false;
+    });
+    label.addEventListener('click', event => {
+      // Capture the selection before the first native checkbox toggle in a double-click.
+      if (event.detail === 1) {
+        pointerToggle = true;
+        beforeClick = { selectedWorkbooks: selectedWorkbooks && new Set(selectedWorkbooks), isolatedWorkbook };
+      }
+      if (event.detail === 2) event.preventDefault();
+    });
+    label.addEventListener('dblclick', event => {
+      if (!beforeClick) return;
+      event.preventDefault();
+      const { selectedWorkbooks: previous, isolatedWorkbook: isolated } = beforeClick;
+      beforeClick = undefined;
+      if (isolated?.survey === survey) {
+        selectedWorkbooks = isolated.previous;
+        isolatedWorkbook = null;
+      } else if ((previous?.size ?? surveys.length) > 1) {
+        isolatedWorkbook = { survey, previous };
+        selectedWorkbooks = new Set([survey]);
+      } else {
+        selectedWorkbooks = previous;
+        isolatedWorkbook = isolated;
+      }
+      syncExplorerWorkbookChoices();
     });
     const text = document.createElement('span');
     const position = document.createElement('strong');
@@ -1148,11 +1184,19 @@ function renderExplorerWorkbooks() {
   updateExplorerWorkbooks();
 }
 
-allWorkbooksChoice.addEventListener('change', () => {
-  selectedWorkbooks = allWorkbooksChoice.checked ? null : new Set();
-  for (const choice of workbookChoices.querySelectorAll('input')) choice.checked = allWorkbooksChoice.checked;
+function syncExplorerWorkbookChoices() {
+  clearTimeout(workbookViewUpdate);
+  workbookChoices.querySelectorAll('input').forEach((choice, index) => {
+    choice.checked = !selectedWorkbooks || selectedWorkbooks.has(surveys[index]);
+  });
   updateExplorerWorkbooks();
   renderExplorer(false);
+}
+
+allWorkbooksChoice.addEventListener('change', () => {
+  isolatedWorkbook = null;
+  selectedWorkbooks = allWorkbooksChoice.checked ? null : new Set();
+  syncExplorerWorkbookChoices();
 });
 
 function renderExplorer(preferMap, view) {

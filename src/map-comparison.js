@@ -1,6 +1,6 @@
-import { formatMetricValue, mapEventLegendEntry, metricName } from './charts.js';
+import { channelKpiRat, formatMetricValue, mapEventLegendEntry, metricName } from './charts.js';
 import { mapFeatures } from './geo.js';
-import { mapLegendExportEntry, mapLegendFilter, mapPointLegend } from './map-colors.js';
+import { channelValueLabel, mapLegendExportEntry, mapLegendFilter, mapPointLegend } from './map-colors.js';
 import { supportsMapThresholds } from './map-thresholds.js';
 
 export const mapPreviewLimit = 6000;
@@ -35,8 +35,11 @@ export function sampleIdentity({ DEVICE, LOG_ROW }) {
   return `${DEVICE}:${LOG_ROW}`;
 }
 
-export function sampleValue({ KPI, CATEGORY, VALUE }) {
-  return CATEGORY || (VALUE == null ? 'No reading for this KPI' : formatMetricValue(KPI, VALUE));
+export function sampleValue({ KPI, CATEGORY, VALUE, CHANNEL_BAND }) {
+  if (CATEGORY) return CATEGORY;
+  if (VALUE == null) return 'No reading for this KPI';
+  return channelKpiRat(KPI) ? channelValueLabel(String(VALUE), CHANNEL_BAND ? [CHANNEL_BAND] : [])
+    : formatMetricValue(KPI, VALUE);
 }
 
 export function mapComparison({ key, workbooks, items, snapshots }) {

@@ -22,12 +22,7 @@ export function reportPointLegend(key, map, item) {
 
 export function reportMapLegend(key, legend) {
   if (key === technologyModeKey) return { ...legend, title: 'Legend' };
-  if (channelKpiRat(key)) return {
-    title: 'Channel number',
-    entries: legend.entries.map(entry => entry.channelBands?.length
-      ? { ...entry, label: `${entry.label} — ${entry.channelBands.map(band => `${band} MHz`).join(', ')}` }
-      : entry),
-  };
+  if (channelKpiRat(key)) return { ...legend, title: 'Channel number' };
   if (isPciKpi(key)) return {
     title: 'Legend',
     entries: legend.entries.map(entry => {

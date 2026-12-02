@@ -1,4 +1,4 @@
-import { format, formatMetricValue, isPciKpi, isSignalQualityKpi, mapEventLegendEntry, metricName, technologyModeKey } from './charts.js';
+import { channelKpiRat, format, formatMetricValue, isPciKpi, isSignalQualityKpi, mapEventLegendEntry, metricName, technologyModeKey } from './charts.js';
 
 const palette = [
   '#0D54FF', '#D24C11', '#008060', '#972C94', '#C99D00', '#1A2E61', '#DB4380', '#42ADC3',
@@ -108,12 +108,18 @@ export function colorMapValues(key, features, [min, max]) {
 export function mapPointLegend(key, map, items) {
   if (isPciKpi(key)) return { title: 'Legend', entries: map.categoryLegend };
   const title = metricName(key);
+  if (channelKpiRat(key)) return { title, entries: map.categoryLegend.map(entry => ({
+    ...entry, label: channelValueLabel(entry.label, entry.channelBands),
+  })) };
   if (map.categoryLegend.length || mapEventLegendEntry(key) || key === technologyModeKey) return { title, entries: map.categoryLegend };
   if (map.thresholdLegend.length) return { title, entries: map.thresholdLegend, showCounts: isSignalQualityKpi(key) };
   if (map.valueLegend.length) return { title, entries: map.valueLegend };
   return { title: 'UE legend',
     entries: map.samples.features.length ? items.map(({ tag, name, color }) => ({ value: tag, label: `${tag} ${name}`, color })) : [] };
 }
+
+export const channelValueLabel = (label, bands) => bands?.length
+  ? `${label} — ${bands.map(band => `${band} MHz`).join(', ')}` : label;
 
 const percent = new Intl.NumberFormat('en-AU', { style: 'percent', maximumFractionDigits: 1 }).format;
 const share = fraction => fraction > 0 && fraction < .001 ? `<${percent(.001)}`

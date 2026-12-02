@@ -192,8 +192,14 @@ TEST,-32,151,2425,1,101,TESTHM1`, 'lte 2026-10-13.csv');
       coords: [151, -32], day: '2026-10-13', radio: id === undefined ? {} : { [rat]: [id, null, channel] },
     }));
     const survey = { filename: 'UE1.xlsx', geography, metrics: [{ key, series }] };
-    const { categoryLegend } = mapFeatures({ key, snapshots: [snapshot], maxDays: 0, workbooks: [mapWorkbook(survey, key, 'S1', '#000000')] });
-    return Object.fromEntries(categoryLegend.map(({ value, channelBands }) => [value, channelBands]));
+    const map = mapFeatures({ key, snapshots: [snapshot], maxDays: 0, workbooks: [mapWorkbook(survey, key, 'S1', '#000000')] });
+    const { entries } = mapPointLegend(key, map, []);
+    const filter = mapLegendFilter(map, entries);
+    for (const entry of filter.entries) {
+      assert.equal(entry.label, entry.channelBands?.length ? `${entry.value} — ${entry.channelBands.join(', ')} MHz` : String(entry.value));
+      assert.equal(filter.samples(entry).features.length, entry.count);
+    }
+    return Object.fromEntries(map.categoryLegend.map(({ value, channelBands }) => [value, channelBands]));
   };
   assert.deepEqual(bands(nr, [[173000, 100], [174000], [172000], [650000]]),
     { 173000: ['850e'], 174000: ['850'], 172000: undefined, 650000: undefined });

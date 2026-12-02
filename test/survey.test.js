@@ -350,6 +350,18 @@ test('PowerPoint centres a tightly cropped floor plan in the map area without on
   assert.ok(Math.abs((top + height) / inches - 6.84) < .001);
 });
 
+test('throughput presentations convert rates and bounds to Mbps without changing workbook data or counts', () => {
+  for (const key of ['App_Throughput_DL', 'App_Throughput_UL']) {
+    const metric = { key, series: [[8, 12345]], histogram: [['< 5000.00', 7], ['5000 to 10000', 9]],
+      statistics: [['Mean', 12345], ['Count', 16], ['Variance', 4_000_000]] };
+    const surveys = [{ filename: 'UE1.xlsx', metrics: [metric] }];
+    assert.deepEqual(datasets(surveys, key, 'series')[0].data, [[8, 12.345]]);
+    assert.deepEqual(datasets(surveys, key, 'histogram')[0].data, [['< 5', 7], ['5 to 10', 9]]);
+    assert.deepEqual(datasets(surveys, key, 'statistics')[0].data, [['Mean', 12.345], ['Count', 16], ['Variance (Mbps²)', 4]]);
+    assert.deepEqual(metric.series, [[8, 12345]]);
+  }
+});
+
 test('PowerPoint categorical map legends show point totals alongside Actix names and bands', async () => {
   const entry = (value, cells, channelBands) => ({ value, label: String(value), color: '#0D54FF', cells, channelBands });
   const cases = [
@@ -357,9 +369,9 @@ test('PowerPoint categorical map legends show point totals alongside Actix names
     ['LTE_UE_PCI', [entry(172, [{ name: 'SITEBM4', exact: true }]), entry(173)], ['Legend', '172 (1) 50% — SITEBM4', '173 (1) 50%']],
     ['NR_UE_PCI_0', [entry(85, [{ name: 'SITEVM1', exact: false }])], ['Legend', '85 (1) 100% — SITEVM1 (candidate)']],
     ['LTE_UE_EARFCN_DL', [entry(1725, undefined, ['1800']), entry(2425, undefined, ['850e']), entry(5000)],
-      ['LTE EARFCN', 'Channel number', '1725 (1) 33.3% — 1800 MHz', '2425 (1) 33.3% — 850e MHz', '5000 (1) 33.3%']],
+      ['LTE EARFCN', 'Channel number', '1725 — 1800 MHz (1) 33.3%', '2425 — 850e MHz (1) 33.3%', '5000 (1) 33.3%']],
     ['NR_UE_NR_ARFCN_DL_0', [entry(173000, undefined, ['850e']), entry(650000, undefined, ['3700']), entry(2016667)],
-      ['NR-ARFCN', 'Channel number', '173000 (1) 33.3% — 850e MHz', '650000 (1) 33.3% — 3700 MHz', '2016667 (1) 33.3%']],
+      ['NR-ARFCN', 'Channel number', '173000 — 850e MHz (1) 33.3%', '650000 — 3700 MHz (1) 33.3%', '2016667 (1) 33.3%']],
   ];
   const deck = await makeReport({
     location: 'Test site', keys: cases.map(([key]) => key), surveys: [{ filename: 'UE1.xlsx', metrics: [] }],

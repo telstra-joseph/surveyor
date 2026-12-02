@@ -234,7 +234,8 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
       const sample = { type: 'Feature', geometry: { type: 'Point', coordinates: coords }, properties: props };
       for (const [rat, prefix] of [['LTE', 'L'], ['NR', 'N']]) {
         if (scanRat && rat !== scanRat) continue;
-        const values = scanReadings ? [null, ...scanReadings.map(readings => readings.get(row))] : radio[rat] || [];
+        const values = scanReadings ? [null, ...scanReadings.map(readings => readings.get(row))]
+          : rat === channelRat && key !== radioFields[rat][2] ? [] : radio[rat] || [];
         const hasRadio = values.some(value => value != null);
         if (!hasRadio && rat !== channelRat) continue;
         if (survey.network === 'other') {
@@ -251,13 +252,14 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
         const { snapshot, days } = chosen;
         if (!indexes.has(snapshot)) indexes.set(snapshot, indexCells(snapshot, rat === channelRat));
         const index = indexes.get(snapshot);
-        const carriedId = identities[rat]?.get(row);
+        const carriedId = hasRadio ? identities[rat]?.get(row) : undefined;
         const match = matchCell(index, carriedId === undefined ? values : [carriedId, values[1], values[2]], coords);
         if (rat === channelRat) {
           const candidates = index.bandsByChannel.get(value);
           const matchedBand = match.unambiguous && match.channel === value && carrierBand(rat, match.carrier);
           const band = matchedBand || (candidates?.size === 1 ? candidates.values().next().value : undefined);
           if (band) {
+            props.CHANNEL_BAND = band;
             if (!channelBands.has(value)) channelBands.set(value, new Set());
             channelBands.get(value).add(band);
           }

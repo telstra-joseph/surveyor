@@ -15,8 +15,8 @@ const names = {
   LTE_UE_RSRP: 'LTE RSRP (dBm)', LTE_UE_SINR: 'LTE SINR (dB)',
   NR_UE_RSRP_0: '5G NR RSRP (dBm)', NR_UE_SINR_0: '5G NR SINR (dB)',
   Speech_MOS_POLQA_Score_DL: 'Downlink POLQA MOS',
-  App_Throughput_DL: 'Downlink throughput (source units)',
-  App_Throughput_UL: 'Uplink throughput (source units)',
+  App_Throughput_DL: 'Downlink throughput (Mbps)',
+  App_Throughput_UL: 'Uplink throughput (Mbps)',
   [callAttemptKey]: 'Call Attempts', Voice_Call_EndResult: 'Call outcomes',
   [callDropKey]: 'Call drops', Voice_Event_CallSetupFail: 'Call setup failures',
   [technologyModeKey]: 'Technology mode', LTE_Uu_RRC_ECI: 'LTE cell identity',
@@ -30,11 +30,15 @@ const measurementKey = key => key.split(/_sortedby_/i, 1)[0];
 export const scanKpiRat = key => /^(LTE|NR)_Scan_/i.exec(key)?.[1].toUpperCase();
 export const pciKpiRat = key => key === 'LTE_UE_PCI' ? 'LTE' : key === 'NR_UE_PCI_0' ? 'NR'
   : /^(LTE|NR)_Scan_PCI(?:_\d+)?$/i.exec(measurementKey(key))?.[1].toUpperCase();
-export const channelKpiRat = key => key === 'LTE_UE_EARFCN_DL' ? 'LTE' : key === 'NR_UE_NR_ARFCN_DL_0' ? 'NR'
-  : /^LTE_Scan_EARFCN(?:_\d+)?$/i.test(measurementKey(key)) ? 'LTE'
-  : /^NR_Scan_(?:NR_)?ARFCN(?:_\d+)?$/i.test(measurementKey(key)) ? 'NR' : undefined;
+export const channelKpiRat = key => {
+  const measurement = measurementKey(key);
+  if (/(?:^|[^a-z0-9])EARFCN(?:[^a-z0-9]|$)/i.test(measurement)) return 'LTE';
+  if (/(?:^|[^a-z0-9])ARFCN(?:[^a-z0-9]|$)/i.test(measurement)) return 'NR';
+};
 export const isPciKpi = key => Boolean(pciKpiRat(key));
+const isThroughput = key => key === 'App_Throughput_DL' || key === 'App_Throughput_UL';
 function metricUnit(key) {
+  if (isThroughput(key)) return 'Mbps';
   const measurement = measurementKey(key);
   if (/(?:^|[^a-z0-9])(?:SINR|CINR)(?:[^a-z0-9]|$)/i.test(measurement)) return 'dB';
   if (/(?:^|[^a-z0-9])RSRP(?:[^a-z0-9]|$)/i.test(measurement)) return 'dBm';
@@ -51,10 +55,27 @@ export const modes = { histogram: 'Distribution', series: 'Recorded samples', ma
 export const format = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 4 }).format;
 export const formatMetricValue = (key, value) => {
   const unit = metricUnit(key);
-  return `${format(value)}${unit ? ` ${unit}` : ''}`;
+  return `${format(isThroughput(key) ? value / 1000 : value)}${unit ? ` ${unit}` : ''}`;
 };
 export const deviceName = survey => survey.profile || survey.filename.replace(/\.xlsx$/i, '');
 const shorten = (value, limit) => value.length > limit ? `${value.slice(0, limit - 1)}…` : value;
+const throughputBound = /[+-]?(?:\d+(?:\.\d+)?|\.\d+)/g;
+const throughputRange = /^(?:[<>≤≥]=?\s*)?[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:\s+to\s+[+-]?(?:\d+(?:\.\d+)?|\.\d+))?$/i;
+const rateStatistics = /^(?:Mean|Average|Mode|Median|Maximum|Minimum|Standard Deviation)$/i;
+
+function throughputDisplayData(mode, data) {
+  if (mode === 'series') return data.map(([row, value]) => [row, value / 1000]);
+  if (mode === 'histogram') return data.map(([label, count]) => [
+    throughputRange.test(label.trim()) ? label.replace(throughputBound, value => String(Number(value) / 1000)) : label, count,
+  ]);
+  if (mode === 'statistics') return data.map(([label, value]) => {
+    if (typeof value !== 'number') return [label, value];
+    if (rateStatistics.test(label.trim())) return [label, value / 1000];
+    if (/^variance$/i.test(label.trim())) return [`${label} (Mbps²)`, value / 1_000_000];
+    return [/^count$/i.test(label.trim()) ? label : `${label} (as reported)`, value];
+  });
+  return data;
+}
 
 export function hasMappedSamples(survey, metric) {
   const event = mapEventLegendEntry(metric.key);
@@ -71,7 +92,8 @@ export function datasets(surveys, key, mode) {
     return (mode === 'map' ? metric && hasMappedSamples(survey, metric) : data?.length) ? [{
       tag: `S${(survey.sourceIndex ?? index) + 1}`, name: deviceName(survey),
       color: dropSeries ? dropLegendEntry.color : datasetColor(index),
-      group: Math.floor(index / colors.length), index, data: dropSeries ? data.filter(([, value]) => isDropDetected(value)) : data,
+      group: Math.floor(index / colors.length), index, data: dropSeries ? data.filter(([, value]) => isDropDetected(value))
+        : data && isThroughput(key) ? throughputDisplayData(mode, data) : data,
       // Each floor plan has its own coordinate frame, so map groups never mix plans.
       ...(mode === 'map' && survey.planId ? { plan: survey.planId } : {}),
     }] : [];
