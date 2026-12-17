@@ -69,7 +69,7 @@ let snapshots = [];
 let plans = [];
 let mapView;
 let basemapReady = false;
-let mapSequence = 0;
+let mapRequest;
 const chosenComparisons = new Set();
 const customComparisonOffsets = new Map();
 let comparisonRequest;
@@ -472,7 +472,8 @@ function renderPagination() {
 }
 
 function resetMap() {
-  mapSequence++;
+  mapRequest?.abort();
+  mapRequest = undefined;
   clearComparisons();
   stopMarkerEditing();
   basemapReady = false;
@@ -491,7 +492,9 @@ function setMapImageActions(disabled) {
 }
 
 async function renderMap(preserveSelection = false, keepViewport = false) {
-  const request = ++mapSequence;
+  const replacing = Boolean(mapRequest);
+  mapRequest?.abort();
+  const controller = mapRequest = new AbortController();
   if (editingMarkers && markerEdits.size) active.views = explorerViews(true);
   clearComparisons();
   page = 0;
@@ -539,10 +542,15 @@ async function renderMap(preserveSelection = false, keepViewport = false) {
   if (!keepViewport && (!preserveSelection || !mapView.selectedDevice())) mapView.clear();
   sourceStatus('map-status', 'Preparing map…');
   try {
+    // Coalesce rapid switches before copying the workbooks and Actix snapshots into a new worker.
+    if (replacing) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (controller.signal.aborted) return;
+    }
     const { views } = active;
     const { map } = await gisRequest({ type: 'map', key: active.key, snapshots: planar ? [] : snapshots, legendMode,
-      workbooks: active.items.map(({ index, tag, color }) => mapWorkbook(views[index], active.key, tag, color)) });
-    if (request !== mapSequence) return;
+      workbooks: active.items.map(({ index, tag, color }) => mapWorkbook(views[index], active.key, tag, color)) }, controller.signal);
+    if (controller.signal.aborted) return;
     active.map = map;
     updateSiteControls();
     active.visibleSamples = map.samples;
@@ -574,7 +582,9 @@ async function renderMap(preserveSelection = false, keepViewport = false) {
     renderTable();
     void renderComparisons();
   } catch (error) {
-    if (request === mapSequence) sourceStatus('map-status', `Map could not be prepared: ${error.message}`, true);
+    if (!controller.signal.aborted) sourceStatus('map-status', `Map could not be prepared: ${error.message}`, true);
+  } finally {
+    if (mapRequest === controller) mapRequest = undefined;
   }
 }
 
@@ -1217,6 +1227,7 @@ function renderExplorerWorkbooks() {
       clearTimeout(workbookViewUpdate);
       if (pointerToggle) {
         // Keep the row stationary until the browser has a chance to deliver a double-click.
+        mapRequest?.abort();
         workbookViewUpdate = setTimeout(syncExplorerWorkbookChoices, 500);
       } else syncExplorerWorkbookChoices();
       pointerToggle = false;
