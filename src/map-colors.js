@@ -162,6 +162,16 @@ export function mapLegendFilter(map, entries) {
 export const mapLegendEntryLabel = (entry, showCounts = false) =>
   `${entry.label}${showCounts ? ` (${format(entry.count)})` : ''}`;
 
+export function pciLegendEntries(entries, search, order) {
+  const query = search.trim().toLowerCase();
+  const matches = entries.filter(({ value, cells }) => String(value).includes(query) ||
+    cells?.some(({ name }) => name.toLowerCase().includes(query)));
+  if (order === 'frequency') return matches;
+  const direction = order === 'ascending' ? 1 : -1;
+  return matches.sort((a, b) => direction * (a.value - b.value)
+    || (a.channel ?? Infinity) - (b.channel ?? Infinity));
+}
+
 export function mapLegendExportEntry(entry, showCounts = false) {
   const names = (entry.cells || []).map(({ name, exact }) => exact ? name : `${name} (candidate)`);
   const share = showCounts ? ` ${entry.share}` : ` (${entry.share})`;

@@ -277,6 +277,11 @@ button:disabled, button[aria-disabled="true"],
 .comparison li { display: flex; align-items: baseline; gap: .55rem; margin-top: .4rem; }
 #legend-filter p { margin: .4rem 0; font-size: .875rem; }
 #legend-filter-status { display: block; margin-top: .35rem; }
+#pci-legend-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+#pci-search { flex: 1 1 14rem; min-width: 0; max-width: 24rem; min-height: var(--button-size); padding-block: .25rem; line-height: 1.25; }
+#pci-results, #pci-show-all { font-size: .875rem; }
+#pci-results { color: var(--muted); }
+#pci-show-all { margin-top: .35rem; }
 #legend.legend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--legend-box-width)), 1fr)); gap: .45rem; }
 #legend.legend-grid li { display: grid; min-width: 0; margin: 0; align-items: stretch; }
 #legend button { display: flex; align-items: baseline; gap: .4rem; width: 100%; padding-inline: .55rem; text-align: start; }

@@ -1,10 +1,10 @@
 import './style.css';
 import { binsPerPage, callDropKey, chart, datasets, deviceName, dropSeriesLegend, escapeMarkup, format, groupDatasets, hasMappedSamples, legend, legendImage, mapEventLegendEntry, markLimit, metricName, modes, sourceTable, toSvg, workbookName } from './charts.js';
-import { mapLegendEntryLabel, mapLegendExportEntry, mapLegendFilter, mapPointLegend } from './map-colors.js';
+import { mapLegendEntryLabel, mapLegendExportEntry, mapLegendFilter, mapPointLegend, pciLegendEntries } from './map-colors.js';
 import { importFiles, orderWorkbookBatch, workerRequest } from './workers.js';
 import { cellDescription, createMapView } from './map-view.js';
 import { supportsMapThresholds } from './map-thresholds.js';
-import { detectedCellOverlay, filterCellOverlay, linkedPciCells, mapSectors, sectorLegendGroups } from './sector-style.js';
+import { detectedCellOverlay, filterCellOverlay, linkedPciCells, mapSectors, samplesLinkedToCells, sectorLegendGroups } from './sector-style.js';
 import { mapImage, stackImages, svgImage } from './image-export.js';
 import { hasWorkspace, loadImports, loadWorkspace, saveImports, saveWorkspace } from './saved-imports.js';
 import { parseWorkspace, validateWorkspace, workspaceSnapshot } from './workspace.js';
@@ -155,12 +155,53 @@ function setLegendTitle(title) {
 
 function renderLegend(title, entries, filter, showCounts = false) {
   const canFilter = Boolean(filter && entries.length > 1);
-  const cellLabels = entry => (entry.cells || []).map(({ name, exact }) => exact ? name : `${name} (candidate)`);
   active.legend = { title, entries: filter ? entries.map(entry => mapLegendExportEntry(entry, showCounts)) : entries };
   setLegendTitle(title);
   $('legend-filter').hidden = !canFilter;
   $('legend-endpoints').hidden = !canFilter || (active.map?.extent?.[0] === active.map?.extent?.[1]) || !active.map?.valueLegend.length;
   $('legend-filter-status').textContent = '';
+  $('pci-legend-tools').hidden = !canFilter || !active.map?.pciRat;
+  $('pci-show-all').hidden = true;
+  if (!$('pci-legend-tools').hidden) {
+    $('pci-search').value = '';
+    active.pciOrder = 'frequency';
+    renderPciLegend();
+  } else renderLegendItems(entries, filter, showCounts);
+}
+
+const pciOrders = {
+  frequency: { icon: '↕', next: 'ascending', action: 'Sort PCI from lowest to highest' },
+  ascending: { icon: '↑', next: 'descending', action: 'Sort PCI from highest to lowest' },
+  descending: { icon: '↓', next: 'frequency', action: 'Sort PCI by most frequent first' },
+};
+
+function renderPciLegend() {
+  const { legendFilter, pciOrder } = active;
+  const search = $('pci-search').value;
+  const entries = pciLegendEntries(legendFilter.entries, search, pciOrder);
+  const { icon, action } = pciOrders[pciOrder];
+  const sort = $('pci-sort');
+  sort.firstElementChild.textContent = icon;
+  sort.title = action;
+  sort.setAttribute('aria-label', action);
+  $('pci-results').textContent = !entries.length ? 'No matching PCI or cell name.'
+    : search.trim() ? `${entries.length} of ${legendFilter.entries.length} entries` : '';
+  renderLegendItems(entries, legendFilter);
+}
+
+$('pci-search').addEventListener('input', renderPciLegend);
+$('pci-sort').addEventListener('click', () => {
+  active.pciOrder = pciOrders[active.pciOrder].next;
+  renderPciLegend();
+});
+$('pci-show-all').addEventListener('click', () => {
+  applySampleFilter();
+  $($('pci-legend-tools').hidden ? 'survey-map' : 'pci-search').focus();
+});
+
+function renderLegendItems(entries, filter, showCounts = false) {
+  const canFilter = Boolean(filter && filter.entries.length > 1);
+  const cellLabels = entry => (entry.cells || []).map(({ name, exact }) => exact ? name : `${name} (candidate)`);
   const legendList = $('legend');
   legendList.classList.toggle('legend-grid', canFilter);
   legendList.classList.toggle('sinr-legend', Boolean(filter && showCounts));
@@ -194,9 +235,9 @@ function renderLegend(title, entries, filter, showCounts = false) {
     button.type = 'button';
     button.disabled = !entry.count;
     button.setAttribute('aria-controls', 'survey-map');
-    button.setAttribute('aria-pressed', 'false');
+    button.setAttribute('aria-pressed', String(active.isolated === entry));
     button.append(...parts);
-    button.addEventListener('click', () => applyLegendFilter(active.isolated === entry ? undefined : entry, button));
+    button.addEventListener('click', () => applySampleFilter(active.isolated === entry ? undefined : entry, button));
     item.replaceChildren(button);
   });
   if (canFilter && active.map?.pciRat && entries.some(entry => entry.cells?.length)) {
@@ -208,17 +249,34 @@ function renderLegend(title, entries, filter, showCounts = false) {
   }
 }
 
-function applyLegendFilter(entry, button) {
-  if (!active?.legendFilter || active.isolated === entry) return;
+function toggleMapCell(sites) {
+  if (!active?.map) return;
+  const previous = active.isolated?.cellIds;
+  if (previous?.size === sites.length && sites.every(site => previous.has(site.id))) {
+    applySampleFilter();
+    return;
+  }
+  const cellIds = new Set(sites.map(site => site.id));
+  const label = sites.map(({ properties: { RAT, CELL_ID, SECTOR, SITE_ID } }) =>
+    `${RAT} cell ${SECTOR || CELL_ID || SITE_ID}`).join(', ');
+  applySampleFilter({ cellIds, label });
+}
+
+function applySampleFilter(entry, button) {
+  if (!active?.map || active.isolated === entry) return;
+  const keepViewport = entry?.cellIds || (!entry && active.isolated?.cellIds);
   active.isolated = entry;
-  active.visibleSamples = active.legendFilter.samples(entry);
+  active.visibleSamples = entry?.cellIds ? samplesLinkedToCells(active.map.samples, entry.cellIds)
+    : entry ? active.legendFilter.samples(entry) : active.map.samples;
+  $('legend-filter').hidden = !entry && !(active.legendFilter?.entries.length > 1);
+  $('pci-show-all').hidden = !entry || (!entry.cellIds && !active.map.pciRat);
   $('legend').querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
-  if (entry) button.setAttribute('aria-pressed', 'true');
+  if (entry && button) button.setAttribute('aria-pressed', 'true');
   const count = active.visibleSamples.features.length;
   const plotted = mapView.setSamples(active.visibleSamples);
   drawComparisonLayers();
   if (detectedOnly()) refreshSiteOverlay();
-  if (active.map.pciRat) {
+  if (active.map.pciRat && !keepViewport) {
     const cells = entry && $('show-sites').checked
       ? linkedPciCells({ sites: displayedSiteOverlay().sites, pciRat: active.map.pciRat }, active.visibleSamples) : [];
     mapView.fit(cells);
@@ -526,7 +584,8 @@ async function renderMap(preserveSelection = false, keepViewport = false) {
       $('basemap-status').hidden = !message;
       $('retry-basemap').hidden = !retry;
     }, false,
-      { planar, onRotate: storeBearing, onRotating: showPlanBearing, onComparisonLayout: updateComparisonControls });
+      { planar, onRotate: storeBearing, onRotating: showPlanBearing, onComparisonLayout: updateComparisonControls,
+        onCellDoubleClick: toggleMapCell });
     mapView.setSiteStyle(siteStyle());
     mapView.setHoverLinks($('show-hover-links').checked);
     if ($('basemap').querySelector(`option[value="${chosenBasemap}"]`)?.disabled) chosenBasemap = 'local';

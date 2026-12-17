@@ -3,7 +3,7 @@ import 'leaflet-rotate';
 import 'leaflet/dist/leaflet.css';
 import { escapeMarkup, metricName } from './charts.js';
 import { cellDistances, comparisonOffsets, mapPreviewLimit, previewSamples, sampleIdentity, sampleOutlineWeight, sampleRadius, sampleValue } from './map-comparison.js';
-import { layoutSectors, sectorKey, sectorColor, siteSectorKey } from './sector-style.js';
+import { layoutSectors, sectorContains, sectorKey, sectorColor, siteSectorKey } from './sector-style.js';
 
 const env = import.meta.env;
 const provider = (url, attribution, fallback) => {
@@ -308,7 +308,7 @@ function positionSiteLabels(map, labels, footprints, samples, scale) {
   }
 }
 
-export function createMapView(element, selector, reportError, capture = false, { planar = false, onRotate, onRotating, onComparisonLayout } = {}) {
+export function createMapView(element, selector, reportError, capture = false, { planar = false, onRotate, onRotating, onComparisonLayout, onCellDoubleClick } = {}) {
   const map = L.map(element, { preferCanvas: true, minZoom: planar ? -8 : 1, maxZoom: planar ? 10 : 20, attributionControl: true,
     zoomAnimation: !capture, fadeAnimation: !capture, rotate: true, bearing: 0, rotateControl: false, touchRotate: !capture,
     shiftKeyRotate: !capture, pitchDrag: false, touchPitch: false, zoomSnap: .25, ...(planar ? { crs: L.CRS.Simple } : {}) });
@@ -604,6 +604,8 @@ export function createMapView(element, selector, reportError, capture = false, {
   let sitesById = new Map();
   let includesSite;
   let sectorRadii = new Map();
+  let sectorTargets = [];
+  let cellPopupTimer;
   let labels = [], footprints = new Map();
   let hovered;
   let selected;
@@ -613,6 +615,26 @@ export function createMapView(element, selector, reportError, capture = false, {
   let showActix;
   let showHoverLinks = true;
   let siteScale = 1;
+  function sectorAt(layerPoint) {
+    return showActix && sectorTargets.findLast(({ sector, centre }) =>
+      sectorContains(sector, layerPoint.subtract(map.latLngToLayerPoint(centre)), siteScale));
+  }
+  if (onCellDoubleClick) {
+    // The sample canvas covers the sector SVGs. Hit-test in the unrotated layer frame.
+    map.doubleClickZoom.disable();
+    map.on('movestart unload preclick', () => clearTimeout(cellPopupTimer));
+    map.on('dblclick', ({ layerPoint, containerPoint, originalEvent }) => {
+      clearTimeout(cellPopupTimer);
+      const target = sectorAt(layerPoint);
+      if (target) {
+        map.closePopup();
+        onCellDoubleClick(target.sites);
+      } else {
+        const delta = originalEvent.shiftKey ? -map.options.zoomDelta : map.options.zoomDelta;
+        map.setZoomAround(containerPoint, map.getZoom() + delta);
+      }
+    });
+  }
   for (const option of selector.options) if (!sources[option.value] && !option.disabled) {
     option.disabled = true;
     option.textContent += ' (not configured)';
@@ -872,6 +894,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     fitPoints = [];
     sitesById.clear();
     sectorRadii.clear();
+    sectorTargets = [];
     labels = [];
     footprints.clear();
   }
@@ -880,6 +903,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     clearLayers();
   }
   function renderSamples(samples) {
+    clearTimeout(cellPopupTimer);
     clearHover();
     closeHoverTooltip();
     primarySamples.clear();
@@ -901,7 +925,10 @@ export function createMapView(element, selector, reportError, capture = false, {
             layer.setStyle({ stroke: false });
             if (hovered === feature) clearHover();
           },
-          click: () => selectSample(feature),
+          click: ({ layerPoint }) => {
+            if (sectorAt(layerPoint)) cellPopupTimer = setTimeout(() => selectSample(feature), 300);
+            else selectSample(feature);
+          },
         });
       },
     }).addTo(map);
@@ -915,7 +942,27 @@ export function createMapView(element, selector, reportError, capture = false, {
     footprints.clear();
     includesSite = filter;
     sitesById = new Map(sites.features.map(site => [site.id, site]));
-    const popup = (feature, layer) => layer.bindPopup(() => samplePopup(feature.properties));
+    const popup = (feature, layer) => {
+      if (!onCellDoubleClick) return;
+      // Opening a popup immediately can pan the marker out from under the second click.
+      const details = L.popup({}, layer).setLatLng(layer.getLatLng()).setContent(() => samplePopup(feature.properties));
+      layer.on({
+        click: () => {
+          clearTimeout(cellPopupTimer);
+          if (details.isOpen()) details.close();
+          else cellPopupTimer = setTimeout(() => details.openOn(map), 300);
+        },
+        dblclick: () => {
+          clearTimeout(cellPopupTimer);
+          details.close();
+          onCellDoubleClick([feature]);
+        },
+        remove: () => {
+          clearTimeout(cellPopupTimer);
+          details.close();
+        },
+      });
+    };
     const visibleSites = preview(sites);
     const cellMarkers = L.geoJSON(visibleSites, {
       pointToLayer: (_, latLng) => L.marker(latLng, { icon: siteCentreIcon, keyboard: false }), onEachFeature: popup,
@@ -927,10 +974,22 @@ export function createMapView(element, selector, reportError, capture = false, {
       if (!footprints.has(key) || footprints.get(key).radius < radius + 2) footprints.set(key, { coords, radius: radius + 2 });
     }
     labels = siteLabels(visibleSites);
-    const sectorMarkers = styledSectors.map(sector =>
-      new SectorMarker(L.GeoJSON.coordsToLatLng(sector.coords), {
+    const linked = new Map();
+    if (onCellDoubleClick) for (const site of sites.features) {
+      if (!site.angles) continue;
+      const key = siteSectorKey(site);
+      if (!linked.has(key)) linked.set(key, []);
+      linked.get(key).push(site);
+    }
+    sectorTargets = [];
+    const sectorMarkers = styledSectors.map(sector => {
+      const centre = L.GeoJSON.coordsToLatLng(sector.coords);
+      const targets = linked.get(sectorKey(sector));
+      if (targets) sectorTargets.push({ sector, centre, sites: targets });
+      return new SectorMarker(centre, {
         icon: sectorIcon(sector), pane: 'actix-sectors', interactive: false, keyboard: false,
-      }));
+      });
+    });
     cells = L.layerGroup([...sectorMarkers, cellMarkers, ...labels.map(({ marker }) => marker)]);
     if (showActix && bounds.isValid()) cells.addTo(map);
     placeLabels();

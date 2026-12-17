@@ -5,10 +5,10 @@ import { closestSnapshot, mapFeatures, mapWorkbook, parseActix, radioFields } fr
 import { makeKml, makeShapefile } from '../src/gis-export.js';
 import { callAttemptKey, callDropKey, datasets, legendImage, metricName, toSvg } from '../src/charts.js';
 import { cellDistances, comparisonOffsets, mapComparison, sampleRadius } from '../src/map-comparison.js';
-import { mapLegendExportEntry, mapLegendFilter, mapPointLegend } from '../src/map-colors.js';
+import { mapLegendExportEntry, mapLegendFilter, mapPointLegend, pciLegendEntries } from '../src/map-colors.js';
 import { reportMapLegend, reportPointLegend } from '../src/report-labels.js';
 import { applyMapThresholds } from '../src/map-thresholds.js';
-import { detectedCellOverlay, filterCellOverlay, mapSectors, sectorLegendGroups } from '../src/sector-style.js';
+import { detectedCellOverlay, filterCellOverlay, layoutSectors, mapSectors, samplesLinkedToCells, sectorContains, sectorLegendGroups } from '../src/sector-style.js';
 import { parseWorkbook } from '../src/survey.js';
 
 const lte = `SiteID,Latitude,Longitude,Sector_ID,DL_EARFCN,PCI,ECI,Cell_Name
@@ -565,6 +565,21 @@ Outside,-32.046,151,,,527070,425,102,Outside`, 'NR 2026-10-13.csv');
   ]);
 });
 
+test('PCI legend search and numeric ordering preserve channel entries and original frequency order', () => {
+  const first = { value: 424, channel: 527070, cells: [{ name: 'BGWHZM2', exact: true }] };
+  const second = { value: 424, channel: 176890 };
+  const low = { value: 8, cells: [{ name: 'Other' }, { name: 'North Site', exact: false }] };
+  const high = { value: 925 };
+  const entries = [first, high, low, second];
+  assert.deepEqual(pciLegendEntries(entries, '', 'ascending'), [low, second, first, high]);
+  assert.deepEqual(pciLegendEntries(entries, '', 'descending'), [high, second, first, low]);
+  assert.deepEqual(pciLegendEntries(entries, '42', 'frequency'), [first, second]);
+  assert.equal(pciLegendEntries(entries, '  gWhZ ', 'ascending')[0], first);
+  assert.deepEqual(pciLegendEntries(entries, 'north', 'descending'), [low]);
+  assert.deepEqual(pciLegendEntries(entries, '527070', 'ascending'), []);
+  assert.deepEqual(pciLegendEntries(entries, ' ', 'frequency'), [first, high, low, second]);
+});
+
 test('reused PCI has independent channel colours, legend filters, export labels and sectors', () => {
   for (const [rat, headings, label] of [['LTE', 'DL_EARFCN,PCI,ECI', 'EARFCN'], ['NR', 'DL_NR_ARFCN,NR_PCI,NCI', 'NR-ARFCN']]) {
     const key = radioFields[rat][1];
@@ -815,6 +830,32 @@ unmatched,-33,152,A,90,60,650000,13,129,`, 'actix 2026-10-13.csv');
   assert.equal(map.sites.features[0].carrier, 'V');
   assert.equal(map.samples.features[0].properties.N_NAME, 'SITEVM1');
   assert.equal(map.sites.features.length, 1);
+});
+
+test('sector hit testing follows scaled directional bands and omnidirectional rings', () => {
+  const base = { rat: 'LTE', coords: [151, -32], azimuth: 350, beamwidth: 60 };
+  const [inner, outer] = layoutSectors([{ ...base, carrier: 'E' }, { ...base, carrier: 'F' }]);
+  const hit = { x: 4, y: -50 };
+  assert.equal(sectorContains(outer, hit, 2), true);
+  assert.equal(sectorContains(inner, hit, 2), false);
+  assert.equal(sectorContains(outer, hit, 1), false);
+  assert.equal(sectorContains(inner, { x: 0, y: -10 }, .5), true);
+  assert.equal(sectorContains(outer, { x: 0, y: 25 }, 1), false);
+  assert.equal(sectorContains({ ...outer, beamwidth: 360 }, { x: 0, y: 25 }, 1), true);
+});
+
+test('cell isolation follows exact and candidate links, not shared PCI or the other radio', () => {
+  const samples = { type: 'FeatureCollection', features: [
+    { properties: { VALUE: 424 }, siteLinks: [{ siteId: 2, exact: true }, { siteId: 0, exact: false }] },
+    { properties: { VALUE: 424 }, siteLinks: [{ siteId: 2, exact: true }, { siteId: 1, exact: true }] },
+    { properties: { VALUE: 424 }, siteLinks: [{ siteId: 0, exact: true }] },
+    { properties: { VALUE: 424 } },
+  ] };
+  const [first, second, third] = samples.features;
+  assert.deepEqual(samplesLinkedToCells(samples, new Set([0])).features, [first, third]);
+  assert.deepEqual(samplesLinkedToCells(samples, new Set([2])).features, [first, second]);
+  assert.deepEqual(samplesLinkedToCells(samples, new Set([0, 1])).features, [first, second, third]);
+  assert.equal(samples.features.length, 4);
 });
 
 test('detected-only overlays follow visible sample links, not the whole site or every cell sharing its PCI', () => {

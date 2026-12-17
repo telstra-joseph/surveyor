@@ -33,6 +33,18 @@ export const sectorKey = ({ rat, coords, azimuth, beamwidth, carrier, pci, chann
 export const siteSectorKey = ({ properties: { RAT }, geometry: { coordinates }, angles, carrier, pci, channel }) =>
   sectorKey({ rat: RAT, coords: coordinates, ...angles, carrier, pci, channel });
 
+export function sectorContains({ inner, radius, azimuth, beamwidth }, { x, y }, scale) {
+  const distance = Math.hypot(x, y) / scale;
+  if (distance < inner || distance > radius) return false;
+  const bearing = Math.atan2(x, -y) * 180 / Math.PI;
+  return Math.abs((bearing - azimuth + 540) % 360 - 180) <= beamwidth / 2;
+}
+
+export function samplesLinkedToCells(samples, cellIds) {
+  return { ...samples, features: samples.features.filter(({ siteLinks }) =>
+    siteLinks?.some(({ siteId }) => cellIds.has(siteId))) };
+}
+
 export function linkedPciCells({ sites, pciRat }, samples) {
   const linked = new Set();
   for (const { siteLinks } of samples.features) {

@@ -259,8 +259,14 @@
                 <input type="checkbox" id="map-legend" aria-controls="legend" checked> Use KPI thresholds
               </label>
               <div id="legend-filter" hidden>
+                <div id="pci-legend-tools" hidden>
+                  <input id="pci-search" type="search" placeholder="Search PCI or cell name" aria-label="Search PCI or cell name" aria-controls="legend" autocomplete="off" spellcheck="false">
+                  <button id="pci-sort" type="button" aria-controls="legend">Sort PCI <span aria-hidden="true"></span></button>
+                  <span id="pci-results" role="status"></span>
+                </div>
                 <p id="legend-endpoints" hidden>For continuous measurements, the legend entries match the exact endpoints only.</p>
                 <span id="legend-filter-status" role="status"></span>
+                <button id="pci-show-all" type="button" aria-controls="survey-map" hidden>Show all points</button>
               </div>
               <ul id="legend"></ul>
               <div id="kpi-comparison-legends" hidden></div>
