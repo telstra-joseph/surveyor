@@ -42,13 +42,17 @@ export function sampleValue({ KPI, CATEGORY, VALUE, CHANNEL_BAND }) {
     : formatMetricValue(KPI, VALUE);
 }
 
-export function cellDistances({ L_KM, N_KM }) {
-  const distances = [];
-  for (const [rat, km] of [['LTE', L_KM], ['NR', N_KM]]) {
-    if (!Number.isFinite(km)) continue;
-    distances.push([`${rat} cell distance`, km < 1 ? `${Math.round(km * 1000)} m` : `${format(km)} km`]);
+export function cellTooltipRows({ L_NAME, L_KM, N_NAME, N_KM }) {
+  const rows = [];
+  for (const [rat, name, km] of [['LTE', L_NAME, L_KM], ['NR', N_NAME, N_KM]]) {
+    if (!Number.isFinite(km)) {
+      if (name) rows.push([`${rat} cell`, name]);
+      continue;
+    }
+    const distance = km < 1 ? `${Math.round(km * 1000)} m` : `${format(km)} km`;
+    rows.push(name ? [`${rat} cell`, `${name} · ${distance}`] : [`${rat} cell distance`, distance]);
   }
-  return distances;
+  return rows;
 }
 
 export function mapComparison({ key, workbooks, items, snapshots }) {
@@ -61,7 +65,7 @@ export function mapComparison({ key, workbooks, items, snapshots }) {
     sites: map.sites.features,
     points: previewSamples(map.samples.features).map(({ geometry, properties, siteLinks }) => ({
       coords: geometry.coordinates, color: properties.COLOR, sample: sampleIdentity(properties), value: sampleValue(properties), siteLinks,
-      L_KM: properties.L_KM, N_KM: properties.N_KM,
+      L_NAME: properties.L_NAME, L_KM: properties.L_KM, N_NAME: properties.N_NAME, N_KM: properties.N_KM,
     })),
   };
 }

@@ -2,7 +2,7 @@ import L from './leaflet-global.js';
 import 'leaflet-rotate';
 import 'leaflet/dist/leaflet.css';
 import { escapeMarkup, metricName } from './charts.js';
-import { cellDistances, comparisonOffsets, mapPreviewLimit, previewSamples, sampleIdentity, sampleOutlineWeight, sampleRadius, sampleValue } from './map-comparison.js';
+import { cellTooltipRows, comparisonOffsets, mapPreviewLimit, previewSamples, sampleIdentity, sampleOutlineWeight, sampleRadius, sampleValue } from './map-comparison.js';
 import { layoutSectors, sectorContains, sectorKey, sectorColor, siteSectorKey } from './sector-style.js';
 
 const env = import.meta.env;
@@ -17,7 +17,27 @@ const street = provider(env.VITE_STREET_TILE_URL, env.VITE_STREET_TILE_ATTRIBUTI
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>',
   maxNativeZoom: 19,
 });
-const sources = { local: [], street: street && [street] };
+const esri = 'https://services.arcgisonline.com/ArcGIS/rest/services';
+const satellite = provider(env.VITE_SATELLITE_TILE_URL, env.VITE_SATELLITE_TILE_ATTRIBUTION, {
+  url: `${esri}/World_Imagery/MapServer/tile/{z}/{y}/{x}`,
+  attribution: 'Imagery &copy; <a href="https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9" target="_blank" rel="noopener noreferrer">Esri</a>, Vantor, Earthstar Geographics and the GIS User Community',
+  maxNativeZoom: 19,
+});
+const referenceAttribution = 'Esri, HERE, Garmin, &copy; OpenStreetMap contributors and the GIS User Community';
+const roads = provider(env.VITE_ROADS_TILE_URL, env.VITE_ROADS_TILE_ATTRIBUTION, {
+  url: `${esri}/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}`,
+  attribution: referenceAttribution,
+  maxNativeZoom: 18,
+});
+const labels = provider(env.VITE_LABELS_TILE_URL, env.VITE_LABELS_TILE_ATTRIBUTION, {
+  url: `${esri}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`,
+  attribution: referenceAttribution,
+  maxNativeZoom: 18,
+});
+const sources = {
+  local: [], street: street && [street], satellite: satellite && [satellite],
+  hybrid: satellite && roads && labels && [satellite, roads, labels],
+};
 
 export function cellDescription(props, prefix) {
   const get = field => props[`${prefix}_${field}`];
@@ -367,6 +387,7 @@ export function createMapView(element, selector, reportError, capture = false, {
   function closeHoverTooltip() {
     hoverTooltip?.remove();
     tooltipSample = undefined;
+    clearCellHighlights();
     setHoveredComparison();
   }
   function setHoveredComparison(hit, anchor) {
@@ -394,7 +415,8 @@ export function createMapView(element, selector, reportError, capture = false, {
       const primary = primarySamples.get(sample);
       if (primary) append(primary.KPI, metricName(primary.KPI), sampleValue(primary));
       for (const { key, name, value } of visibleComparisons.get(sample) || []) append(key, name, value);
-      for (const [label, distance] of cellDistances(hoveredPoint)) append(null, label, distance);
+      for (const [label, value] of cellTooltipRows(hoveredPoint)) append(null, label, value);
+      highlightHoveredCells();
       hoverTooltip.setContent(content);
       tooltipSample = sample;
       tooltipKpi = hoveredKpi;
@@ -444,7 +466,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     for (const [index, { key, name, points, sites }] of comparisonLayers.entries()) {
       const [dx, dy] = resolvedComparisonOffsets[index];
       let visible = false;
-      for (const { coords, color, sample, value, siteLinks, L_KM, N_KM } of points) {
+      for (const { coords, color, sample, value, siteLinks, L_NAME, L_KM, N_NAME, N_KM } of points) {
         if (comparisonFilter && !comparisonFilter.has(sample)) continue;
         const point = map.latLngToContainerPoint(L.GeoJSON.coordsToLatLng(coords));
         const x = point.x + dx, y = point.y + dy;
@@ -458,7 +480,7 @@ export function createMapView(element, selector, reportError, capture = false, {
         ctx.beginPath();
         ctx.arc(x, y, sampleRadius, 0, 2 * Math.PI);
         ctx.fill();
-        const hit = { x, y, sample, key, name, value, siteLinks, sites, L_KM, N_KM };
+        const hit = { x, y, sample, key, name, value, siteLinks, sites, L_NAME, L_KM, N_NAME, N_KM };
         const cell = `${Math.floor(x / comparisonHitSize)}:${Math.floor(y / comparisonHitSize)}`;
         if (!comparisonHits.has(cell)) comparisonHits.set(cell, []);
         comparisonHits.get(cell).push(hit);
@@ -602,8 +624,10 @@ export function createMapView(element, selector, reportError, capture = false, {
   let bounds;
   let fitPoints = [];
   let sitesById = new Map();
+  const sitesByCell = new Map(), sectorSymbols = new Map();
+  const centreMarkers = new WeakMap();
+  const highlightedCells = new Set();
   let includesSite;
-  let sectorRadii = new Map();
   let sectorTargets = [];
   let cellPopupTimer;
   let labels = [], footprints = new Map();
@@ -739,7 +763,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     let cellPadding = 0;
     for (const site of linkedCells) {
       points.push(site.geometry.coordinates);
-      const radius = sectorRadii.get(siteSectorKey(site)) || 0;
+      const radius = sectorSymbols.get(siteSectorKey(site))?.radius || 0;
       cellPadding = Math.max(cellPadding, (radius + 3) * siteScale + 8);
     }
     if (floorPlan) {
@@ -811,7 +835,7 @@ export function createMapView(element, selector, reportError, capture = false, {
       if (!site) continue;
       const { geometry: { coordinates }, angles } = site;
       const azimuth = angles && angles.beamwidth < 360 ? angles.azimuth : null;
-      const radius = azimuth === null ? 0 : sectorRadii.get(siteSectorKey(site));
+      const radius = azimuth === null ? 0 : sectorSymbols.get(siteSectorKey(site))?.radius;
       const key = JSON.stringify([coordinates, azimuth, radius]);
       if (!destinations.has(key) || exact) destinations.set(key, { coordinates, azimuth, radius, exact });
     }
@@ -828,13 +852,38 @@ export function createMapView(element, selector, reportError, capture = false, {
     const anchor = feature && L.GeoJSON.coordsToLatLng(feature.geometry.coordinates);
     drawSiteLinks(feature?.siteLinks, anchor, group, renderer, id => sitesById.get(id));
   }
+  // Comparison maps have independent site IDs and may group sectors by PCI differently.
+  const cellKey = ({ properties: { RAT, SNAPSHOT, CELL_ID, SITE_ID, SECTOR }, geometry: { coordinates }, angles, carrier }) =>
+    JSON.stringify([RAT, SNAPSHOT, CELL_ID, SITE_ID, SECTOR, coordinates, angles, carrier]);
+  function hoveredSite(id) {
+    if (!hoveredComparison) return sitesById.get(id);
+    const site = hoveredComparison.hit.sites[id];
+    if (!site) return;
+    const displayed = sitesByCell.get(cellKey(site)) || site;
+    if (!includesSite || includesSite(displayed)) return displayed;
+  }
+  function clearCellHighlights() {
+    for (const icon of highlightedCells) icon.classList.remove('actix-highlight');
+    highlightedCells.clear();
+  }
+  function highlightHoveredCells() {
+    clearCellHighlights();
+    if (!showActix) return;
+    for (const { siteId } of (hoveredComparison?.hit ?? hovered)?.siteLinks || []) {
+      const site = hoveredSite(siteId);
+      if (!site) continue;
+      const marker = sectorSymbols.get(siteSectorKey(site))?.marker ?? centreMarkers.get(site);
+      const icon = marker?.getElement();
+      if (icon) {
+        icon.classList.add('actix-highlight');
+        highlightedCells.add(icon);
+      }
+    }
+  }
   function drawHoverLinks() {
     if (showHoverLinks && hoveredComparison) {
       const { hit, anchor } = hoveredComparison;
-      drawSiteLinks(hit.siteLinks, anchor, hoverLines, hoverRenderer, id => {
-        const site = hit.sites[id];
-        return site && (!includesSite || includesSite(site)) ? site : undefined;
-      });
+      drawSiteLinks(hit.siteLinks, anchor, hoverLines, hoverRenderer, hoveredSite);
     } else {
       drawSampleLinks(showHoverLinks && hovered !== selected ? hovered : undefined, hoverLines, hoverRenderer);
     }
@@ -882,6 +931,7 @@ export function createMapView(element, selector, reportError, capture = false, {
   });
   function clearHover() {
     hovered = undefined;
+    if (!hoveredComparison) closeHoverTooltip();
     drawHoverLinks();
   }
   function clearLayers() {
@@ -893,7 +943,8 @@ export function createMapView(element, selector, reportError, capture = false, {
     points = cells = bounds = undefined;
     fitPoints = [];
     sitesById.clear();
-    sectorRadii.clear();
+    sitesByCell.clear();
+    sectorSymbols.clear();
     sectorTargets = [];
     labels = [];
     footprints.clear();
@@ -938,11 +989,15 @@ export function createMapView(element, selector, reportError, capture = false, {
     return Math.min(samples.features.length, mapPreviewLimit);
   }
   function setSiteOverlay({ sites, sectors, includesSite: filter }) {
+    clearCellHighlights();
     cells?.remove();
     footprints.clear();
+    sitesByCell.clear();
+    sectorSymbols.clear();
     includesSite = filter;
     sitesById = new Map(sites.features.map(site => [site.id, site]));
     const popup = (feature, layer) => {
+      if (!capture) centreMarkers.set(feature, layer);
       if (!onCellDoubleClick) return;
       // Opening a popup immediately can pan the marker out from under the second click.
       const details = L.popup({}, layer).setLatLng(layer.getLatLng()).setContent(() => samplePopup(feature.properties));
@@ -968,14 +1023,14 @@ export function createMapView(element, selector, reportError, capture = false, {
       pointToLayer: (_, latLng) => L.marker(latLng, { icon: siteCentreIcon, keyboard: false }), onEachFeature: popup,
     });
     const styledSectors = layoutSectors(sectors);
-    sectorRadii = new Map(styledSectors.map(sector => [sectorKey(sector), sector.radius]));
     for (const { coords, radius } of styledSectors) {
       const key = JSON.stringify(coords);
       if (!footprints.has(key) || footprints.get(key).radius < radius + 2) footprints.set(key, { coords, radius: radius + 2 });
     }
     labels = siteLabels(visibleSites);
     const linked = new Map();
-    if (onCellDoubleClick) for (const site of sites.features) {
+    if (!capture) for (const site of sites.features) {
+      sitesByCell.set(cellKey(site), site);
       if (!site.angles) continue;
       const key = siteSectorKey(site);
       if (!linked.has(key)) linked.set(key, []);
@@ -984,14 +1039,18 @@ export function createMapView(element, selector, reportError, capture = false, {
     sectorTargets = [];
     const sectorMarkers = styledSectors.map(sector => {
       const centre = L.GeoJSON.coordsToLatLng(sector.coords);
-      const targets = linked.get(sectorKey(sector));
+      const key = sectorKey(sector);
+      const targets = linked.get(key);
       if (targets) sectorTargets.push({ sector, centre, sites: targets });
-      return new SectorMarker(centre, {
+      const marker = new SectorMarker(centre, {
         icon: sectorIcon(sector), pane: 'actix-sectors', interactive: false, keyboard: false,
       });
+      sectorSymbols.set(key, { marker, radius: sector.radius });
+      return marker;
     });
     cells = L.layerGroup([...sectorMarkers, cellMarkers, ...labels.map(({ marker }) => marker)]);
     if (showActix && bounds.isValid()) cells.addTo(map);
+    if (tooltipSample !== undefined) highlightHoveredCells();
     placeLabels();
     drawLinks();
     return visibleSites.features.length;
@@ -1018,7 +1077,7 @@ export function createMapView(element, selector, reportError, capture = false, {
   return { render, editMarkers, adjustPlanCorners, setComparisons, drawComparisons, comparisonOffsetAt: index => resolvedComparisonOffsets[index], setBasemap, setSiteStyle, setPlanStyle, planIsBasemap, setFloorPlan, setBearing(degrees) {
     if (setBearing(degrees)) quiet = true;
   }, getBearing: () => normalBearing(map.getBearing()),
-    alignToFloorPlan, planar, fit, clear, selectSample, setSiteOverlay, setSamples(samples) {
+    alignToFloorPlan, planar, fit, resize: () => map.invalidateSize(), clear, selectSample, setSiteOverlay, setSamples(samples) {
     if (selected && !samples.features.includes(selected)) selectedPopup.close();
     const plotted = renderSamples(samples);
     placeLabels();
@@ -1036,6 +1095,7 @@ export function createMapView(element, selector, reportError, capture = false, {
   }, setCells(show) {
     showActix = show;
     if (cells) show ? cells.addTo(map) : cells.remove();
+    if (tooltipSample !== undefined) highlightHoveredCells();
     placeLabels();
     drawLinks();
   } };

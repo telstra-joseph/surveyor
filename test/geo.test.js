@@ -4,7 +4,7 @@ import ExcelJS from 'exceljs';
 import { closestSnapshot, mapFeatures, mapWorkbook, parseActix, radioFields } from '../src/geo.js';
 import { makeKml, makeShapefile } from '../src/gis-export.js';
 import { callAttemptKey, callDropKey, datasets, legendImage, metricName, toSvg } from '../src/charts.js';
-import { cellDistances, comparisonOffsets, mapComparison, sampleRadius } from '../src/map-comparison.js';
+import { cellTooltipRows, comparisonOffsets, mapComparison, sampleRadius } from '../src/map-comparison.js';
 import { mapLegendExportEntry, mapLegendFilter, mapPointLegend, pciLegendEntries } from '../src/map-colors.js';
 import { reportMapLegend, reportPointLegend } from '../src/report-labels.js';
 import { applyMapThresholds } from '../src/map-thresholds.js';
@@ -51,10 +51,12 @@ test('automatic comparison positions follow the last plotted layer even after a 
   assert.ok(third[0] + last.extent.left - (second[0] + next.extent.right) >= 2 * sampleRadius);
 });
 
-test('hover distances switch units at one kilometre and omit unavailable matches', () => {
-  assert.deepEqual(cellDistances({ L_KM: 0.999, N_KM: 1 }), [['LTE cell distance', '999 m'], ['NR cell distance', '1 km']]);
-  assert.deepEqual(cellDistances({ L_KM: 1.234, N_KM: 0 }), [['LTE cell distance', '1.234 km'], ['NR cell distance', '0 m']]);
-  assert.deepEqual(cellDistances({ L_KM: null }), []);
+test('hover rows pair each cell name with its distance and omit unavailable matches', () => {
+  assert.deepEqual(cellTooltipRows({ L_NAME: 'LTE A', L_KM: 0.999, N_NAME: 'NR B', N_KM: 1 }),
+    [['LTE cell', 'LTE A · 999 m'], ['NR cell', 'NR B · 1 km']]);
+  assert.deepEqual(cellTooltipRows({ L_KM: 1.234, N_KM: 0 }), [['LTE cell distance', '1.234 km'], ['NR cell distance', '0 m']]);
+  assert.deepEqual(cellTooltipRows({ L_NAME: 'LTE A', L_KM: null }), [['LTE cell', 'LTE A']]);
+  assert.deepEqual(cellTooltipRows({ L_NAME: '', L_KM: null }), []);
 });
 
 test('comparison layers retain workbook row identities, coordinates and displayed values', () => {
@@ -626,8 +628,9 @@ Wrong,-32,151,1800,1,76801,,Wrong channel`, 'LTE 2026-10-13.csv');
     const workbook = new ExcelJS.Workbook();
     workbook.addWorksheet('Series Formatted Data').addRows([
       ['Time', 'Longitude', 'Latitude', header, 'LTE_Uu_RRC_ECI', 'LTE_UE_PCI', 'LTE_UE_EARFCN_DL'],
-      ['2026-10-13', 151, -32, 100, 51201, 0, 1725],
-      [null, 151, -32, null, 25601, 0, 1725],
+      ['2026-10-13', 151, -32, null, 25601, 0, 1725],
+      [null, 151, -32, 100, 51201, 0, 1725],
+      [null, 151, -32, null, null, 0, 1725],
       [null, 151, -32.02, 987, null, 0, 1725],
       [null, 151, -32.02, 999, null, 0, 1725],
       [null, 151, -32, null, null, 1, 1725],
@@ -637,14 +640,15 @@ Wrong,-32,151,1800,1,76801,,Wrong channel`, 'LTE 2026-10-13.csv');
     const key = 'LTE_UE_PCI';
     const map = mapFeatures({ key, snapshots: [snapshot], workbooks: [mapWorkbook(survey, key, 'S1', '#000000')] });
     assert.deepEqual(map.samples.features.map(({ properties: p }) => [p.L_NAME, p.L_MATCH, p.L_COUNT]), [
-      ['Far sector', 'Exact ID', 1],
       ['Near sector', 'PCI/channel candidate', 2],
+      ['Far sector', 'Exact ID', 1],
+      ['Far sector', 'Exact ID', 1],
       ['Near sector', 'Exact ID', 1],
       ['Far sector', 'PCI/channel candidate', 2],
       ['Other PCI', 'PCI/channel candidate', 1],
       ['', 'Unmatched', null],
     ], header);
-    assert.equal(map.samples.features[1].properties.L_KM, 0);
+    assert.equal(map.samples.features[0].properties.L_KM, 0);
     assert.deepEqual(map.categoryLegend[0].cells, [{ name: 'Far sector', exact: true }, { name: 'Near sector', exact: true }]);
   }
 });
@@ -745,7 +749,7 @@ test('maps same-row GPS and exports identity-based matches', async () => {
     ['Time', 'Longitude', 'Latitude', 'LTE_UE_RSRP', 'LTE_Uu_RRC_eNodeB_Id', 'LTE_UE_PCI', 'LTE_UE_EARFCN_DL', 'LTE_UE_MCC', 'LTE_UE_MNC'],
     ['2026-10-14 08:00:00', 151.61, -32.81, -95, 3, 8, 1725, 505, '01'],
     [undefined, 151.62, -32.82, -99, 3, 8, 1725],
-    [undefined, 151.63, -32.83, -101, null, 8, null],
+    [undefined, 151.63, -32.83, -101, null, 9, null],
     [undefined, 0, 0, -103, 3, 8, 1725],
   ]);
   const survey = await parseWorkbook(await workbook.xlsx.writeBuffer(), 'sample <survey>.xlsx');
@@ -764,7 +768,7 @@ test('maps same-row GPS and exports identity-based matches', async () => {
   ])), [[[[153, -35], true]], [[[153, -35], true]], undefined]);
   const comparison = mapComparison({ workbooks: [{ survey, tag: 'S1', color: '#000000' }],
     items: [{ tag: 'S1', name: 'S1', color: '#000000' }], key: 'LTE_UE_RSRP', snapshots: [parseActix(lte, 'actix 2026-10-13.csv')] });
-  assert.deepEqual(comparison.points.map(cellDistances), points.map(cellDistances));
+  assert.deepEqual(comparison.points.map(cellTooltipRows), points.map(cellTooltipRows));
   assert.deepEqual(comparison.points.map(({ siteLinks }) => siteLinks?.map(({ siteId, exact }) =>
     [comparison.sites[siteId].geometry.coordinates, exact])), [[[[153, -35], true]], [[[153, -35], true]], undefined]);
   assert.deepEqual(map.sectors, []);

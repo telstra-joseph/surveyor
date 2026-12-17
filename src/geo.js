@@ -163,10 +163,15 @@ function facesSample({ coords: [lon, lat], angles }, [x, y]) {
   return Math.abs((bearing - angles.azimuth + 540) % 360 - 180) <= angles.beamwidth / 2;
 }
 
-function servingNrIdentities(survey) {
-  const [identity, physical, frequency] = radioFields.NR.map(key => survey.metrics.find(metric => metric.key === key)?.series);
+function servingIdentities(survey, identity, physical, frequency, includeExplicit = false) {
   const carried = new Map();
-  if (!identity?.length || !physical?.length) return carried;
+  if (!identity?.length) return carried;
+  if (!physical?.length) {
+    if (includeExplicit) for (const [row, value] of identity) {
+      if (Number.isSafeInteger(value) && value > 0) carried.set(row, value);
+    }
+    return carried;
+  }
   // Replay the raw radio readings, including handovers and changes on rows without GPS.
   const readings = new Map();
   for (const [column, series] of [identity, physical, frequency].entries()) {
@@ -181,6 +186,7 @@ function servingNrIdentities(survey) {
     const [id, pci, channel] = readings.get(row);
     if (id !== undefined) {
       serving = { id, pci, channel };
+      if (includeExplicit && survey.geography[row]) carried.set(row, id);
     } else if (serving) {
       if ((pci !== undefined && serving.pci !== undefined && pci !== serving.pci) ||
           (channel !== undefined && serving.channel !== undefined && channel !== serving.channel)) {
@@ -269,10 +275,11 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
     const categories = metric.geoCategories || [];
     const scanReadings = scanRat ? scanRadioFields(key, survey.metrics, scanRat)
       .map(field => new Map(survey.metrics.find(item => item.key === field)?.series)) : null;
+    const seriesFor = key => survey.metrics.find(metric => metric.key === key)?.series;
     const nodeSeries = !scanRat && survey.metrics.find(metric => isLteNodeKey(metric.key))?.series;
-    const nodeIds = nodeSeries ? new Map(nodeSeries) : null;
+    const nodeIds = nodeSeries ? servingIdentities(survey, nodeSeries, seriesFor(radioFields.LTE[1]), seriesFor(radioFields.LTE[2]), true) : null;
     const nrIdentities = !scanRat && survey.network !== 'other' && snapshots.some(snapshot => snapshot.rat === 'NR')
-      ? servingNrIdentities(survey) : null;
+      ? servingIdentities(survey, seriesFor(radioFields.NR[0]), seriesFor(radioFields.NR[1]), seriesFor(radioFields.NR[2])) : null;
     for (const points of isTechnologyMode ? [categories] : [metric.series, categories]) for (const [row, value] of points) {
       if (event && value !== event.value) continue;
       const location = survey.geography[row];

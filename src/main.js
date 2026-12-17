@@ -530,6 +530,7 @@ function renderPagination() {
 }
 
 function resetMap() {
+  collapseMap();
   mapRequest?.abort();
   mapRequest = undefined;
   clearComparisons();
@@ -1598,6 +1599,41 @@ $('show-sites').addEventListener('change', event => {
 $('show-hover-links').addEventListener('change', event => mapView?.setHoverLinks(event.target.checked));
 for (const id of ['site-pci-colors', 'site-detected-only']) $(id).addEventListener('change', refreshSiteOverlay);
 $('fit-map').addEventListener('click', () => mapView?.fit());
+const expandedMap = $('expanded-map');
+const expandMap = $('expand-map');
+
+function updateMapSize() {
+  const label = expandedMap.open ? 'Exit expanded map' : 'Expand map';
+  expandMap.title = label;
+  expandMap.setAttribute('aria-label', label);
+  expandMap.setAttribute('aria-expanded', String(expandedMap.open));
+  mapView?.resize();
+  expandMap.focus({ preventScroll: true });
+}
+
+function collapseMap() {
+  if (!expandedMap.open) return;
+  expandedMap.close();
+  $('map-frame').append($('survey-map'));
+  updateMapSize();
+}
+
+expandMap.addEventListener('click', () => {
+  if (expandedMap.open) return collapseMap();
+  expandedMap.append($('survey-map'));
+  expandedMap.showModal();
+  updateMapSize();
+});
+expandedMap.addEventListener('cancel', event => {
+  event.preventDefault();
+  collapseMap();
+});
+expandedMap.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented) return;
+  event.preventDefault();
+  collapseMap();
+});
+
 async function exportMap(type) {
   const { map, key, title, groupSuffix } = active;
   const name = `${filename(key)}-map${groupSuffix}`;
