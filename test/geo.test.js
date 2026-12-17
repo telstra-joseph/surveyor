@@ -125,6 +125,7 @@ UE,-32,151,0,60,${channel},9,124,UE${carrier}M1`, `${rat} ${day}.csv`);
         { key: pciKey, series: [[0, 8]] },
         { key: channelKey, series: [[0, channel], [1, channel]] },
         { key: scanKey, series: [[0, -90], [1, -100]] },
+        { key: 'LTE_Uu_RRC_eNodeB_Id', series: [[0, 3], [1, 3]] },
       ],
       geography: [0, 1].map(() => ({ coords: [151, -32], day, radio: { [rat]: [124, 9, channel] } })),
     };
@@ -490,6 +491,11 @@ D,-32,151,1500,10,400,Other Network Cell`, 'actix 2026-10-13.csv');
       device('S2', 'other', Array.from({ length: 4 }, () => [10, 400, [151, -32]])),
     ];
     const map = mapFeatures({ workbooks, snapshots: [snapshot], key, maxDays: 0 });
+    if (rat === 'LTE') {
+      const tied = map.samples.features[3];
+      assert.equal(tied.properties.L_MATCH, 'Unmatched');
+      assert.equal(tied.siteLinks, undefined);
+    }
     assert.deepEqual(map.categoryLegend.map(({ value, cells }) => [value, cells]), [
       [10, undefined],
       [8, [{ name: 'Another Cell', exact: false }, { name: 'Exact Cell', exact: true }]],
@@ -506,7 +512,57 @@ D,-32,151,1500,10,400,Other Network Cell`, 'actix 2026-10-13.csv');
   }
 });
 
-test('carries LTE and NR identities forward in row order, stopping at handovers and radio changes', async () => {
+test('uses the reported LTE eNodeB and resolves its sector before considering nearby PCI reuse', async () => {
+  const snapshot = parseActix(`SiteID,Latitude,Longitude,DL_EARFCN,PCI,ECI,ENODEB_ID,CELL_NAME
+Far,-35,153,1725,0,25601,,Far sector
+Far,-35,153,1725,1,25602,,Other PCI
+Far,-35,153,1800,0,25603,,Other channel
+Near,-32,151,1725,0,51201,987,Near sector
+Wrong,-32,151,1800,1,76801,,Wrong channel`, 'LTE 2026-10-13.csv');
+  for (const header of ['LTE Uu RRC eNodeB Id', 'LTE_Uu_RRC_eNodeB_Id', 'LTE_Uu_RRC_eNodeBId']) {
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet('Series Formatted Data').addRows([
+      ['Time', 'Longitude', 'Latitude', header, 'LTE_Uu_RRC_ECI', 'LTE_UE_PCI', 'LTE_UE_EARFCN_DL'],
+      ['2026-10-13', 151, -32, 100, 51201, 0, 1725],
+      [null, 151, -32, null, 25601, 0, 1725],
+      [null, 153, -35, 987, null, 0, 1725],
+      [null, 153, -35, 999, null, 0, 1725],
+      [null, 151, -32, null, null, 1, 1725],
+      [null, 151, -32, null, 51201, 0, null],
+    ]);
+    const survey = await parseWorkbook(await workbook.xlsx.writeBuffer(), 'UE.xlsx');
+    const key = 'LTE_UE_PCI';
+    const map = mapFeatures({ key, snapshots: [snapshot], workbooks: [mapWorkbook(survey, key, 'S1', '#000000')] });
+    assert.deepEqual(map.samples.features.map(({ properties: p }) => [p.L_NAME, p.L_MATCH, p.L_COUNT]), [
+      ['Far sector', 'Exact ID', 1],
+      ['Near sector', 'PCI/channel candidate', 2],
+      ['Near sector', 'Exact ID', 1],
+      ['Far sector', 'PCI/channel candidate', 2],
+      ['Other PCI', 'PCI/channel candidate', 1],
+      ['', 'Unmatched', null],
+    ], header);
+    assert.equal(map.samples.features[1].properties.L_KM, 0);
+    assert.deepEqual(map.categoryLegend[0].cells, [{ name: 'Far sector', exact: true }, { name: 'Near sector', exact: true }]);
+  }
+});
+
+test('matches an explicit Actix eNodeB ID without an ECI and rejects unlocated proximity candidates', () => {
+  const snapshot = parseActix(`SiteID,Latitude,Longitude,DL_EARFCN,PCI,ENB_ID,CELL_NAME
+Site,-32,151,1725,8,123,Known
+Missing,,,1725,9,124,No coordinates`, 'LTE 2026-10-13.csv');
+  const key = 'LTE_UE_RSRP';
+  const survey = {
+    filename: 'UE.xlsx',
+    metrics: [{ key, series: [[0, -92], [1, -97]] }, { key: 'LTE_Uu_RRC_eNodeB_Id', series: [[0, 123]] }],
+    geography: [{}, { LTE: [null, 9, 1725] }].map(radio => ({ coords: [151, -32], day: snapshot.day, radio })),
+  };
+  const map = mapFeatures({ key, snapshots: [snapshot], workbooks: [mapWorkbook(survey, key, 'S1', '#000000')] });
+  assert.deepEqual(map.samples.features.map(({ properties: p }) => [p.L_NAME, p.L_MATCH]), [
+    ['Known', 'Exact ID'], ['', 'Unmatched'],
+  ]);
+});
+
+test('uses per-point LTE proximity without carrying ECI and retains NR identity handover tracking', async () => {
   for (const [rat, fields] of Object.entries(radioFields)) {
     const [, key] = fields;
     const headers = rat === 'LTE' ? 'ECI,PCI,DL_EARFCN' : 'NCI,NR_PCI,DL_NR_ARFCN';
@@ -542,7 +598,26 @@ C,-32,151,300,8,1600,Other Channel`, 'actix 2026-10-13.csv');
     const second = await device('S2', [[null, 8, 1500]]);
     const map = mapFeatures({ workbooks: [first, second], key, snapshots: [snapshot], maxDays: 0 });
     const prefix = rat === 'LTE' ? 'L' : 'N';
-    assert.deepEqual(map.samples.features.map(({ properties: p }) => [p.DEVICE, p.LOG_ROW, p[`${prefix}_CELL`], p[`${prefix}_MATCH`]]), [
+    const matches = map.samples.features.map(({ properties: p }) => [p.DEVICE, p.LOG_ROW, p[`${prefix}_CELL`], p[`${prefix}_MATCH`]]);
+    if (rat === 'LTE') {
+      assert.deepEqual(matches, [
+        ['S1', 1, '200', 'PCI/channel candidate'],
+        ['S1', 3, '200', 'PCI/channel candidate'],
+        ['S1', 4, '200', 'Exact ID'],
+        ['S1', 5, '', 'Unmatched'],
+        ['S1', 7, '200', 'PCI/channel candidate'],
+        ['S1', 9, '200', 'PCI/channel candidate'],
+        ['S1', 10, '300', 'PCI/channel candidate'],
+        ['S1', 11, '200', 'PCI/channel candidate'],
+        ['S1', 13, '200', 'PCI/channel candidate'],
+        ['S2', 1, '200', 'PCI/channel candidate'],
+      ]);
+      assert.deepEqual(map.categoryLegend[0].cells, [
+        { name: 'Near', exact: true }, { name: 'Other Channel', exact: false },
+      ]);
+      continue;
+    }
+    assert.deepEqual(matches, [
       ['S1', 1, '200', 'PCI/channel candidate'],
       ['S1', 3, '100', 'Exact ID'],
       ['S1', 4, '200', 'Exact ID'],
@@ -564,11 +639,11 @@ C,-32,151,300,8,1600,Other Channel`, 'actix 2026-10-13.csv');
 test('maps same-row GPS and exports identity-based matches', async () => {
   const workbook = new ExcelJS.Workbook();
   workbook.addWorksheet('Series Formatted Data').addRows([
-    ['Time', 'Longitude', 'Latitude', 'LTE_UE_RSRP', 'LTE_Uu_RRC_ECI', 'LTE_UE_PCI', 'LTE_UE_EARFCN_DL', 'LTE_UE_MCC', 'LTE_UE_MNC'],
-    ['2026-10-14 08:00:00', 151.61, -32.81, -95, 987, 8, 1725, 505, '01'],
-    [undefined, 151.62, -32.82, -99, null, 8, 1725],
-    [undefined, 151.63, -32.83, -101, 555, 8, 1725],
-    [undefined, 0, 0, -103, 987, 8, 1725],
+    ['Time', 'Longitude', 'Latitude', 'LTE_UE_RSRP', 'LTE_Uu_RRC_eNodeB_Id', 'LTE_UE_PCI', 'LTE_UE_EARFCN_DL', 'LTE_UE_MCC', 'LTE_UE_MNC'],
+    ['2026-10-14 08:00:00', 151.61, -32.81, -95, 3, 8, 1725, 505, '01'],
+    [undefined, 151.62, -32.82, -99, 3, 8, 1725],
+    [undefined, 151.63, -32.83, -101, null, 8, null],
+    [undefined, 0, 0, -103, 3, 8, 1725],
   ]);
   const survey = await parseWorkbook(await workbook.xlsx.writeBuffer(), 'sample <survey>.xlsx');
   const map = mapFeatures({ workbooks: [{ survey, tag: 'S1', color: '#000000' }],
@@ -696,9 +771,9 @@ test('matches unidentified logs as assumed Telstra but skips logs with non-Telst
   for (const { device, plmn, result, network = 'Non-Telstra evidence' } of cases) {
     const workbook = new ExcelJS.Workbook();
     workbook.addWorksheet('Series Formatted Data').addRows([
-      ['Time', 'Longitude', 'Latitude', 'LTE_UE_RSRP', 'LTE_Uu_RRC_ECI', 'LTE_UE_PCI', 'LTE_UE_EARFCN_DL', 'Serving_PLMN', 'Nemo_Header_DeviceLabel'],
-      ['2026-10-14 08:00:00', 151.61, -32.81, -95, 987, 8, 1725, plmn, device],
-      ['2026-10-14 08:00:01', 151.62, -32.82, -99, null, 8, 1725],
+      ['Time', 'Longitude', 'Latitude', 'LTE_UE_RSRP', 'LTE_Uu_RRC_eNodeB_Id', 'LTE_UE_PCI', 'LTE_UE_EARFCN_DL', 'Serving_PLMN', 'Nemo_Header_DeviceLabel'],
+      ['2026-10-14 08:00:00', 151.61, -32.81, -95, 3, 8, 1725, plmn, device],
+      ['2026-10-14 08:00:01', 151.62, -32.82, -99, 3, 8, 1725],
     ]);
     const survey = await parseWorkbook(await workbook.xlsx.writeBuffer(), 'Telstra project.xlsx');
     const map = mapFeatures({
