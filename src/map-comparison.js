@@ -1,4 +1,4 @@
-import { channelKpiRat, formatMetricValue, mapEventLegendEntry, metricName } from './charts.js';
+import { channelKpiRat, format, formatMetricValue, mapEventLegendEntry, metricName } from './charts.js';
 import { mapFeatures } from './geo.js';
 import { channelValueLabel, mapLegendExportEntry, mapLegendFilter, mapPointLegend } from './map-colors.js';
 import { supportsMapThresholds } from './map-thresholds.js';
@@ -42,6 +42,15 @@ export function sampleValue({ KPI, CATEGORY, VALUE, CHANNEL_BAND }) {
     : formatMetricValue(KPI, VALUE);
 }
 
+export function cellDistances({ L_KM, N_KM }) {
+  const distances = [];
+  for (const [rat, km] of [['LTE', L_KM], ['NR', N_KM]]) {
+    if (!Number.isFinite(km)) continue;
+    distances.push([`${rat} cell distance`, km < 1 ? `${Math.round(km * 1000)} m` : `${format(km)} km`]);
+  }
+  return distances;
+}
+
 export function mapComparison({ key, workbooks, items, snapshots }) {
   const map = mapFeatures({ key, workbooks, snapshots, legendMode: supportsMapThresholds(key) ? 'thresholds' : 'auto' });
   const { entries, showCounts } = mapPointLegend(key, map, items);
@@ -52,6 +61,7 @@ export function mapComparison({ key, workbooks, items, snapshots }) {
     sites: map.sites.features,
     points: previewSamples(map.samples.features).map(({ geometry, properties, siteLinks }) => ({
       coords: geometry.coordinates, color: properties.COLOR, sample: sampleIdentity(properties), value: sampleValue(properties), siteLinks,
+      L_KM: properties.L_KM, N_KM: properties.N_KM,
     })),
   };
 }

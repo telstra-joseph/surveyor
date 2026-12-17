@@ -34,7 +34,8 @@ function candidates(count) {
   return [...colors].map(color => ({ color, lab: oklab(color), used: false, global: Infinity }));
 }
 
-const categoryKey = ({ VALUE, CATEGORY }) => VALUE ?? CATEGORY;
+export const pciKey = (value, channel) => channel === undefined ? value : JSON.stringify([value, channel]);
+const categoryKey = ({ VALUE, CATEGORY, PCI_CHAN }) => pciKey(VALUE ?? CATEGORY, PCI_CHAN);
 const compareCategories = (a, b) => typeof a === 'number' && typeof b === 'number' ? a - b
   : typeof a !== typeof b ? (typeof a === 'number' ? -1 : 1) : a < b ? -1 : a > b ? 1 : 0;
 
@@ -67,24 +68,34 @@ export function isIdentifierKpi(key) {
   return /(?:^|_)(?:PCI|EARFCN|ARFCN|ECI|NCI|cellIdentity)(?:_|$)/i.test(key);
 }
 
-export function colorMapCategories(features) {
-  const values = [...new Set(features.map(({ properties }) => categoryKey(properties)))].sort(compareCategories);
+export function colorMapCategories(features, pciGroups) {
+  const compare = pciGroups?.size ? (a, b) => compareCategories(pciGroups.get(a).value, pciGroups.get(b).value)
+    || compareCategories(pciGroups.get(a).channel, pciGroups.get(b).channel) : compareCategories;
+  const values = pciGroups?.size ? [...pciGroups.keys()] : [...new Set(features.map(({ properties }) => categoryKey(properties)))];
+  values.sort(compare);
   const neighbors = new Map(values.map(value => [value, new Set()]));
   if (values.length > 1) nearbyCategories(features, neighbors);
-  const ordered = [...values].sort((a, b) => neighbors.get(b).size - neighbors.get(a).size || compareCategories(a, b));
-  const colors = candidates(values.length), assigned = new Map();
+  const ordered = [...values].sort((a, b) => neighbors.get(b).size - neighbors.get(a).size || compare(a, b));
+  const colors = candidates(values.length), assigned = new Map(), pciColors = new Map();
   for (const value of ordered) {
     const nearby = [...neighbors.get(value)].filter(other => assigned.has(other)).map(other => assigned.get(other).lab);
+    const group = pciGroups?.get(value);
+    const siblings = group && pciColors.get(group.value);
     let best, bestScore = -Infinity;
     for (const candidate of colors) {
       if (candidate.used && assigned.size < colors.length) continue;
       let local = Infinity;
       for (const lab of nearby) local = Math.min(local, squaredDistance(candidate.lab, lab));
-      const score = nearby.length ? local + .2 * candidate.global : candidate.global;
+      let score = nearby.length ? local + .2 * candidate.global : candidate.global;
+      if (siblings) score += Math.min(...siblings.map(lab => squaredDistance(candidate.lab, lab)));
       if (!best || score > bestScore) { best = candidate; bestScore = score; }
     }
     best.used = true;
     assigned.set(value, best);
+    if (group) {
+      if (!siblings) pciColors.set(group.value, [best.lab]);
+      else siblings.push(best.lab);
+    }
     for (const candidate of colors) candidate.global = Math.min(candidate.global, squaredDistance(candidate.lab, best.lab));
   }
   for (const { properties } of features) properties.COLOR = assigned.get(categoryKey(properties)).color;
@@ -134,13 +145,17 @@ export function mapLegendFilter(map, entries) {
     const value = key(properties);
     counts.set(value, (counts.get(value) || 0) + 1);
   }
-  const valueOf = entry => map.thresholdLegend.length ? entry.label : entry.value;
+  const valueOf = entry => map.thresholdLegend.length ? entry.label : pciKey(entry.value, entry.channel);
   return {
     entries: entries.map(entry => {
       const count = counts.get(valueOf(entry)) || 0;
       return { ...entry, count, share: share(features.length ? count / features.length : 0) };
     }),
-    samples: entry => entry ? { ...map.samples, features: features.filter(({ properties }) => key(properties) === valueOf(entry)) } : map.samples,
+    samples: entry => {
+      if (!entry) return map.samples;
+      const value = valueOf(entry);
+      return { ...map.samples, features: features.filter(({ properties }) => key(properties) === value) };
+    },
   };
 }
 

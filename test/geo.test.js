@@ -4,8 +4,9 @@ import ExcelJS from 'exceljs';
 import { closestSnapshot, mapFeatures, mapWorkbook, parseActix, radioFields } from '../src/geo.js';
 import { makeKml, makeShapefile } from '../src/gis-export.js';
 import { callAttemptKey, callDropKey, datasets, legendImage, metricName, toSvg } from '../src/charts.js';
-import { comparisonOffsets, mapComparison, sampleRadius } from '../src/map-comparison.js';
+import { cellDistances, comparisonOffsets, mapComparison, sampleRadius } from '../src/map-comparison.js';
 import { mapLegendExportEntry, mapLegendFilter, mapPointLegend } from '../src/map-colors.js';
+import { reportMapLegend, reportPointLegend } from '../src/report-labels.js';
 import { applyMapThresholds } from '../src/map-thresholds.js';
 import { detectedCellOverlay, filterCellOverlay, mapSectors, sectorLegendGroups } from '../src/sector-style.js';
 import { parseWorkbook } from '../src/survey.js';
@@ -48,6 +49,12 @@ test('automatic comparison positions follow the last plotted layer even after a 
   assert.equal(third[1], second[1]);
   assert.ok(second[0] + next.extent.left - (manual.offset[0] + manual.extent.right) >= 2 * sampleRadius);
   assert.ok(third[0] + last.extent.left - (second[0] + next.extent.right) >= 2 * sampleRadius);
+});
+
+test('hover distances switch units at one kilometre and omit unavailable matches', () => {
+  assert.deepEqual(cellDistances({ L_KM: 0.999, N_KM: 1 }), [['LTE cell distance', '999 m'], ['NR cell distance', '1 km']]);
+  assert.deepEqual(cellDistances({ L_KM: 1.234, N_KM: 0 }), [['LTE cell distance', '1.234 km'], ['NR cell distance', '0 m']]);
+  assert.deepEqual(cellDistances({ L_KM: null }), []);
 });
 
 test('comparison layers retain workbook row identities, coordinates and displayed values', () => {
@@ -139,6 +146,15 @@ UE,-32,151,0,60,${channel},9,124,UE${carrier}M1`, `${rat} ${day}.csv`);
     const readings = makeMap(scanKey).samples.features;
     assert.equal(readings[0].properties[`${prefix}_NAME`], `SCAN${carrier}M1`);
     assert.equal(readings[1].properties[`${prefix}_MATCH`], 'Unmatched');
+
+    survey.metrics[0].series.push([1, 8]);
+    survey.metrics[1].series.pop();
+    const missing = makeMap(pciKey);
+    const filter = mapLegendFilter(missing, missing.categoryLegend);
+    const unknown = filter.entries.find(entry => entry.channel === null);
+    assert.match(unknown.label, /unknown$/);
+    assert.equal(unknown.cells, undefined);
+    assert.deepEqual(filter.samples(unknown).features.map(f => f.properties.LOG_ROW), [1]);
   }
 });
 
@@ -491,11 +507,9 @@ D,-32,151,1500,10,400,Other Network Cell`, 'actix 2026-10-13.csv');
       device('S2', 'other', Array.from({ length: 4 }, () => [10, 400, [151, -32]])),
     ];
     const map = mapFeatures({ workbooks, snapshots: [snapshot], key, maxDays: 0 });
-    if (rat === 'LTE') {
-      const tied = map.samples.features[3];
-      assert.equal(tied.properties.L_MATCH, 'Unmatched');
-      assert.equal(tied.siteLinks, undefined);
-    }
+    const tied = map.samples.features[3];
+    assert.equal(tied.properties[`${rat[0]}_MATCH`], 'Unmatched');
+    assert.equal(tied.siteLinks, undefined);
     assert.deepEqual(map.categoryLegend.map(({ value, cells }) => [value, cells]), [
       [10, undefined],
       [8, [{ name: 'Another Cell', exact: false }, { name: 'Exact Cell', exact: true }]],
@@ -512,11 +526,85 @@ D,-32,151,1500,10,400,Other Network Cell`, 'actix 2026-10-13.csv');
   }
 });
 
+test('PCI fallback rejects back-facing and remote sectors before selecting the nearest eligible cell', () => {
+  const snapshot = parseActix(`SiteID,Latitude,Longitude,Azimuth,Beamwidth,DL_NR_ARFCN,NR_PCI,NCI,CELL_NAME
+Away,-32.001,151,180,60,527070,424,100,Facing away
+Near,-32.005,151,350,60,527070,424,101,Facing north
+Other,-32.01,151,0,60,527070,424,102,Further north
+Remote,-32.06,151,0,60,176890,424,103,Remote
+Back,-32.002,151,180,60,176890,424,104,Back-facing`, 'NR 2026-10-13.csv');
+  const key = 'NR_UE_PCI_0';
+  const survey = {
+    filename: 'UE1.xlsx', metrics: [{ key, series: [[0, 424], [1, 424], [2, 424]] }],
+    geography: [[null, 424, 527070], [null, 424, 176890], [101, 424, 176890]].map(NR =>
+      ({ coords: [151, -32], day: snapshot.day, radio: { NR } })),
+  };
+  const map = mapFeatures({ key, snapshots: [snapshot], workbooks: [mapWorkbook(survey, key, 'S1', '#000000')] });
+  assert.deepEqual(map.samples.features.map(({ properties: p }) => [p.N_NAME, p.N_MATCH, p.N_COUNT]), [
+    ['Facing north', 'PCI/channel candidate', 2], ['', 'Unmatched', null], ['', 'Unmatched', null],
+  ]);
+  assert.deepEqual(map.sites.features.map(site => site.properties.CELL_ID), ['101']);
+  assert.ok(map.samples.features.slice(1).every(point => !point.siteLinks));
+  assert.deepEqual(map.categoryLegend.map(entry => entry.cells), [undefined, [{ name: 'Facing north', exact: false }]]);
+});
+
+test('NR checks duplicate identities and falls back on conflicting PCI without rejecting omnidirectional cells', () => {
+  const snapshot = parseActix(`SiteID,Latitude,Longitude,Azimuth,Beamwidth,DL_NR_ARFCN,NR_PCI,NCI,CELL_NAME
+Back,-32.001,151,180,60,527070,424,101,Back
+Omni,-32.044,151,,360,527070,424,101,Omni
+Outside,-32.046,151,,,527070,425,102,Outside`, 'NR 2026-10-13.csv');
+  const key = 'NR_UE_PCI_0';
+  const survey = {
+    filename: 'UE1.xlsx', metrics: [{ key, series: [[0, 424], [1, 424], [2, 425]] }],
+    geography: [[101, 424], [102, 424], [null, 425]].map(([id, pci]) =>
+      ({ coords: [151, -32], day: snapshot.day, radio: { NR: [id, pci, 527070] } })),
+  };
+  const map = mapFeatures({ key, snapshots: [snapshot], workbooks: [mapWorkbook(survey, key, 'S1', '#000000')] });
+  assert.deepEqual(map.samples.features.map(({ properties: p }) => [p.N_NAME, p.N_MATCH]), [
+    ['Omni', 'Duplicate ID'], ['Omni', 'PCI/channel candidate'], ['', 'Unmatched'],
+  ]);
+});
+
+test('reused PCI has independent channel colours, legend filters, export labels and sectors', () => {
+  for (const [rat, headings, label] of [['LTE', 'DL_EARFCN,PCI,ECI', 'EARFCN'], ['NR', 'DL_NR_ARFCN,NR_PCI,NCI', 'NR-ARFCN']]) {
+    const key = radioFields[rat][1];
+    const snapshot = parseActix(`SiteID,Latitude,Longitude,Azimuth,Beamwidth,${headings},CELL_NAME
+Site,-32,151,0,60,100,424,101,Cell A
+Site,-32,151,0,60,200,424,102,Cell B`, `${rat} 2026-10-13.csv`);
+    const survey = {
+      filename: 'UE1.xlsx', metrics: [{ key, series: [[0, 424], [1, 424], [2, 424]] }],
+      geography: [100, 200, 100].map(channel => ({
+        coords: [151, -31.999], day: snapshot.day, radio: { [rat]: [null, 424, channel] },
+      })),
+    };
+    const workbooks = [mapWorkbook(survey, key, 'S1', '#000000')];
+    const map = mapFeatures({ key, snapshots: [snapshot], workbooks });
+    const filter = mapLegendFilter(map, map.categoryLegend);
+    const [a, b] = filter.entries;
+    assert.deepEqual(filter.entries.map(entry => [entry.label, entry.count, entry.share, entry.cells[0].name]), [
+      [`424 · ${label} 100`, 2, '66.7%', 'Cell A'], [`424 · ${label} 200`, 1, '33.3%', 'Cell B'],
+    ]);
+    assert.notEqual(a.color, b.color);
+    assert.deepEqual(map.samples.features.map(({ properties: p }) => [p.VALUE, p.COLOR]), [[424, a.color], [424, b.color], [424, a.color]]);
+    assert.deepEqual(filter.samples(a).features.map(f => f.properties.LOG_ROW), [0, 2]);
+    assert.deepEqual(filter.samples(b).features.map(f => f.properties.LOG_ROW), [1]);
+    const overlay = { ...map, sectors: mapSectors(map, true) };
+    assert.deepEqual(overlay.sectors.map(s => s.pciColor), [a.color, b.color]);
+    assert.deepEqual(detectedCellOverlay(overlay, filter.samples(b)).sectors.map(s => s.channel), [200]);
+    const report = reportMapLegend(key, reportPointLegend(key, map, {}));
+    assert.deepEqual(report.entries.map(entry => entry.label), [
+      `424 · ${label} 100 (2) 66.7% — Cell A (candidate)`, `424 · ${label} 200 (1) 33.3% — Cell B (candidate)`,
+    ]);
+    const offline = mapFeatures({ key, snapshots: [], workbooks });
+    assert.deepEqual(offline.categoryLegend.map(entry => entry.label), [a.label, b.label]);
+  }
+});
+
 test('uses the reported LTE eNodeB and resolves its sector before considering nearby PCI reuse', async () => {
   const snapshot = parseActix(`SiteID,Latitude,Longitude,DL_EARFCN,PCI,ECI,ENODEB_ID,CELL_NAME
-Far,-35,153,1725,0,25601,,Far sector
-Far,-35,153,1725,1,25602,,Other PCI
-Far,-35,153,1800,0,25603,,Other channel
+Far,-32.02,151,1725,0,25601,,Far sector
+Far,-32.02,151,1725,1,25602,,Other PCI
+Far,-32.02,151,1800,0,25603,,Other channel
 Near,-32,151,1725,0,51201,987,Near sector
 Wrong,-32,151,1800,1,76801,,Wrong channel`, 'LTE 2026-10-13.csv');
   for (const header of ['LTE Uu RRC eNodeB Id', 'LTE_Uu_RRC_eNodeB_Id', 'LTE_Uu_RRC_eNodeBId']) {
@@ -525,8 +613,8 @@ Wrong,-32,151,1800,1,76801,,Wrong channel`, 'LTE 2026-10-13.csv');
       ['Time', 'Longitude', 'Latitude', header, 'LTE_Uu_RRC_ECI', 'LTE_UE_PCI', 'LTE_UE_EARFCN_DL'],
       ['2026-10-13', 151, -32, 100, 51201, 0, 1725],
       [null, 151, -32, null, 25601, 0, 1725],
-      [null, 153, -35, 987, null, 0, 1725],
-      [null, 153, -35, 999, null, 0, 1725],
+      [null, 151, -32.02, 987, null, 0, 1725],
+      [null, 151, -32.02, 999, null, 0, 1725],
       [null, 151, -32, null, null, 1, 1725],
       [null, 151, -32, null, 51201, 0, null],
     ]);
@@ -612,9 +700,8 @@ C,-32,151,300,8,1600,Other Channel`, 'actix 2026-10-13.csv');
         ['S1', 13, '200', 'PCI/channel candidate'],
         ['S2', 1, '200', 'PCI/channel candidate'],
       ]);
-      assert.deepEqual(map.categoryLegend[0].cells, [
-        { name: 'Near', exact: true }, { name: 'Other Channel', exact: false },
-      ]);
+      assert.deepEqual(map.categoryLegend.find(entry => entry.channel === 1500).cells, [{ name: 'Near', exact: true }]);
+      assert.deepEqual(map.categoryLegend.find(entry => entry.channel === 1600).cells, [{ name: 'Other Channel', exact: false }]);
       continue;
     }
     assert.deepEqual(matches, [
@@ -629,9 +716,10 @@ C,-32,151,300,8,1600,Other Channel`, 'actix 2026-10-13.csv');
       ['S1', 13, '', 'Unmatched'],
       ['S2', 1, '200', 'PCI/channel candidate'],
     ], rat);
-    assert.deepEqual(map.categoryLegend[0].cells, [
-      { name: 'Far', exact: true }, { name: 'Near', exact: true }, { name: 'Other Channel', exact: false },
+    assert.deepEqual(map.categoryLegend.find(entry => entry.channel === 1500).cells, [
+      { name: 'Far', exact: true }, { name: 'Near', exact: true },
     ]);
+    assert.deepEqual(map.categoryLegend.find(entry => entry.channel === 1600).cells, [{ name: 'Other Channel', exact: false }]);
     assert.deepEqual(first.survey.metrics.find(item => item.key === fields[0]).series, [[2, 100], [4, 200], [8, 100], [12, 999]]);
   }
 });
@@ -661,6 +749,7 @@ test('maps same-row GPS and exports identity-based matches', async () => {
   ])), [[[[153, -35], true]], [[[153, -35], true]], undefined]);
   const comparison = mapComparison({ workbooks: [{ survey, tag: 'S1', color: '#000000' }],
     items: [{ tag: 'S1', name: 'S1', color: '#000000' }], key: 'LTE_UE_RSRP', snapshots: [parseActix(lte, 'actix 2026-10-13.csv')] });
+  assert.deepEqual(comparison.points.map(cellDistances), points.map(cellDistances));
   assert.deepEqual(comparison.points.map(({ siteLinks }) => siteLinks?.map(({ siteId, exact }) =>
     [comparison.sites[siteId].geometry.coordinates, exact])), [[[[153, -35], true]], [[[153, -35], true]], undefined]);
   assert.deepEqual(map.sectors, []);

@@ -1,10 +1,11 @@
 import Papa from 'papaparse';
 import { channelKpiRat, mapEventLegendEntry, pciKpiRat, scanKpiRat, technologyModeKey } from './charts.js';
-import { colorMapCategories, colorMapValues, isIdentifierKpi } from './map-colors.js';
+import { colorMapCategories, colorMapValues, isIdentifierKpi, pciKey } from './map-colors.js';
 import { applyMapThresholds, supportsMapThresholds } from './map-thresholds.js';
 import { carrierBand, carrierCode, sectorKey } from './sector-style.js';
 
 const dayMs = 86_400_000;
+const maxCandidateKm = 5;
 export const radioFields = {
   LTE: ['LTE_Uu_RRC_ECI', 'LTE_UE_PCI', 'LTE_UE_EARFCN_DL'],
   NR: ['NR_RRC_CellAccessRelatedInfo_cellIdentity_0', 'NR_UE_PCI_0', 'NR_UE_NR_ARFCN_DL_0'],
@@ -152,6 +153,16 @@ const distance = ([a, b], [c, d]) => {
   return 12742 * Math.asin(Math.sqrt(Math.min(1, h)));
 };
 
+function facesSample({ coords: [lon, lat], angles }, [x, y]) {
+  if (!angles || angles.beamwidth === 360 || (lon === x && lat === y)) return true;
+  const rad = Math.PI / 180;
+  const delta = (x - lon) * rad;
+  const east = Math.sin(delta) * Math.cos(y * rad);
+  const north = Math.cos(lat * rad) * Math.sin(y * rad) - Math.sin(lat * rad) * Math.cos(y * rad) * Math.cos(delta);
+  const bearing = Math.atan2(east, north) / rad;
+  return Math.abs((bearing - angles.azimuth + 540) % 360 - 180) <= angles.beamwidth / 2;
+}
+
 function servingNrIdentities(survey) {
   const [identity, physical, frequency] = radioFields.NR.map(key => survey.metrics.find(metric => metric.key === key)?.series);
   const carried = new Map();
@@ -185,10 +196,16 @@ function servingNrIdentities(survey) {
 }
 
 function matchCell({ ids, nodes, pairs }, [id, pci, channel], coords, servingLte, nodeId) {
-  const usingId = !servingLte && Number.isSafeInteger(id) && id > 0;
+  let usingId = !servingLte && Number.isSafeInteger(id) && id > 0;
   let candidates;
-  if (usingId) candidates = ids.get(id);
-  else if (nodeId > 0) {
+  if (usingId) {
+    const identified = ids.get(id);
+    if (!identified) return { match: 'Unmatched' };
+    // At handover the reported NCI can still describe the previous PCI or channel.
+    candidates = identified.filter(cell => (pci == null || cell.pci == null || cell.pci === pci) &&
+      (channel == null || cell.channel == null || cell.channel === channel));
+    usingId = candidates.length > 0;
+  } else if (nodeId > 0) {
     candidates = nodes.get(nodeId)?.filter(cell =>
       (pci == null || cell.pci === pci) && (channel == null || cell.channel === channel));
   }
@@ -197,21 +214,25 @@ function matchCell({ ids, nodes, pairs }, [id, pci, channel], coords, servingLte
     candidates = pairs.get(`${pci}/${channel}`);
   }
   if (!candidates?.length) return { match: 'Unmatched' };
-  let cell = candidates[0], km = Infinity;
-  let tied = false, missingCoordinates = false;
+  const inferred = candidates.length > 1 || (!usingId && !usingNode);
+  let cell, km = Infinity, count = 0;
+  let tied = false;
   let confirmed, confirmedKm, confirmations = 0;
   for (const candidate of candidates) {
     const gap = candidate.coords ? distance(coords, candidate.coords) : Infinity;
-    if (servingLte && id > 0 && candidate.id === id) {
+    const sameEci = servingLte && id > 0 && candidate.id === id;
+    if (inferred && (gap > maxCandidateKm || (!sameEci && !facesSample(candidate, coords)))) continue;
+    count++;
+    if (sameEci) {
       confirmations++;
       confirmed = candidate;
       confirmedKm = gap;
     }
-    if (!candidate.coords) { missingCoordinates = true; continue; }
-    if (gap < km) { cell = candidate; km = gap; tied = false; }
+    if (!cell || gap < km) { cell = candidate; km = gap; tied = false; }
     else if (gap === km) tied = true;
   }
-  let match = usingId ? (candidates.length === 1 ? 'Exact ID' : 'Duplicate ID') : 'PCI/channel candidate';
+  if (!cell) return { match: 'Unmatched' };
+  let match = usingId ? (inferred ? 'Duplicate ID' : 'Exact ID') : 'PCI/channel candidate';
   if (servingLte) {
     // ECI can confirm a sector on the node, but never override a closer PCI/EARFCN fallback.
     if (confirmations === 1 && (usingNode || (confirmed.coords && confirmedKm === km))) {
@@ -220,14 +241,14 @@ function matchCell({ ids, nodes, pairs }, [id, pci, channel], coords, servingLte
       match = 'Exact ID';
     } else if (usingNode && candidates.length === 1) {
       match = 'Exact ID';
-    } else if (tied || !cell.coords || (usingNode && missingCoordinates)) {
-      return { match: 'Unmatched', count: candidates.length };
+    } else if (tied) {
+      return { match: 'Unmatched', count };
     } else if (usingNode) {
       match = 'eNodeB candidate';
     }
-  }
-  return { match, ...cell, count: candidates.length,
-    unambiguous: match === 'Exact ID' || candidates.length === 1 || (!usingId && !tied && !missingCoordinates),
+  } else if (inferred && tied) return { match: 'Unmatched', count };
+  return { match, ...cell, count,
+    unambiguous: match === 'Exact ID' || count === 1 || (!usingId && !tied),
     km: Number.isFinite(km) ? Math.round(km * 1000) / 1000 : null };
 }
 
@@ -239,8 +260,7 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
   const channelRat = channelKpiRat(key);
   const scanRat = scanKpiRat(key);
   const channelBands = new Map();
-  const pciNames = new Map();
-  const pciCounts = new Map();
+  const pciGroups = new Map(), pciChannels = new Map();
   const isTechnologyMode = key === technologyModeKey;
   const event = mapEventLegendEntry(key);
   let min = Infinity, max = -Infinity;
@@ -270,6 +290,18 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
         const servingLte = useServing && rat === 'LTE';
         const values = scanReadings ? [null, ...scanReadings.map(readings => readings.get(row))]
           : useServing ? radio[rat] || [] : [];
+        let pciGroup;
+        if (rat === pciRat) {
+          const channel = Number.isSafeInteger(values[2]) && values[2] >= 0 ? values[2] : null;
+          props.PCI_CHAN = channel;
+          const groupKey = pciKey(value, channel);
+          if (!pciGroups.has(groupKey)) {
+            pciGroups.set(groupKey, { value, channel, count: 0, names: new Map() });
+            pciChannels.set(value, (pciChannels.get(value) || 0) + 1);
+          }
+          pciGroup = pciGroups.get(groupKey);
+          pciGroup.count++;
+        }
         const nodeId = servingLte ? nodeIds?.get(row) : undefined;
         const hasRadio = values.some(value => value != null) || (Number.isSafeInteger(nodeId) && nodeId > 0);
         if (!hasRadio && rat !== channelRat) continue;
@@ -302,8 +334,7 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
         if (!hasRadio) continue;
         if (rat === pciRat && typeof value === 'number' && match.name && match.unambiguous &&
             (match.pci === null || match.pci === value)) {
-          if (!pciNames.has(value)) pciNames.set(value, new Map());
-          const names = pciNames.get(value);
+          const { names } = pciGroup;
           names.set(match.name, names.get(match.name) || match.match === 'Exact ID');
         }
         Object.assign(props, {
@@ -314,12 +345,12 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
         });
         if (match.coords) {
           const siteKey = JSON.stringify([rat, snapshot.day, match.id, match.site, match.sector, match.coords, match.angles,
-            match.carrier, rat === pciRat ? match.pci : undefined]);
+            match.carrier, rat === pciRat ? match.pci : undefined, rat === pciRat ? match.channel : undefined]);
           const previous = sites.get(siteKey);
           const siteId = previous?.id ?? sites.size;
           if (!previous || match.match === 'Exact ID') sites.set(siteKey, {
             type: 'Feature', id: siteId, geometry: { type: 'Point', coordinates: match.coords }, angles: match.angles, carrier: match.carrier,
-            pci: rat === pciRat ? match.pci : undefined,
+            ...(rat === pciRat ? { pci: match.pci, channel: match.channel } : {}),
             properties: { KIND: 'Actix cell', RAT: rat, SNAPSHOT: snapshot.day, CELL_ID: String(match.id ?? ''),
               SITE_ID: match.site, SECTOR: match.sector, MATCH: match.match },
           });
@@ -329,9 +360,9 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
             const groups = sectorGroups.get(snapshot);
             if (!match.site || !groups.has(match.site)) {
               if (match.site) groups.add(match.site);
-              for (const { coords, angles, carrier, pci } of index.bySite.get(match.site) || [match]) {
+              for (const { coords, angles, carrier, pci, channel } of index.bySite.get(match.site) || [match]) {
                 if (!angles) continue;
-                const sector = { rat, coords, ...angles, carrier, ...(rat === pciRat ? { pci } : {}) };
+                const sector = { rat, coords, ...angles, carrier, ...(rat === pciRat ? { pci, channel } : {}) };
                 sectors.set(sectorKey(sector), sector);
               }
             }
@@ -339,19 +370,26 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
         }
       }
       features.push(sample);
-      if (pciRat) pciCounts.set(value, (pciCounts.get(value) || 0) + 1);
     }
   }
   const extent = Number.isFinite(min) ? [min, max] : null;
   const categorical = isTechnologyMode || event || isIdentifierKpi(key) || !extent;
   const categoryLegend = event ? (features.length ? [{ ...event }] : [])
-    : categorical ? colorMapCategories(features) : [];
-  if (pciRat) categoryLegend.sort((a, b) => pciCounts.get(b.value) - pciCounts.get(a.value));
+    : categorical ? colorMapCategories(features, pciGroups) : [];
+  if (pciRat) categoryLegend.sort((a, b) => pciGroups.get(b.value).count - pciGroups.get(a.value).count);
   for (const entry of categoryLegend) {
     const bands = channelBands.get(entry.value);
     if (bands) entry.channelBands = [...bands].sort((a, b) => parseInt(a, 10) - parseInt(b, 10) || a.localeCompare(b));
-    const names = pciNames.get(entry.value);
-    if (names) entry.cells = [...names].sort(([a], [b]) => a.localeCompare(b))
+    const group = pciGroups.get(entry.value);
+    if (!group) continue;
+    const { value, channel, names } = group;
+    entry.value = value;
+    entry.channel = channel;
+    entry.label = String(value);
+    if (pciChannels.get(value) > 1) {
+      entry.label += ` · ${pciRat === 'LTE' ? 'EARFCN' : 'NR-ARFCN'} ${channel ?? 'unknown'}`;
+    }
+    if (names.size) entry.cells = [...names].sort(([a], [b]) => a.localeCompare(b))
       .map(([name, exact]) => ({ name, exact }));
   }
   const thresholdLegend = categorical || (legendMode === 'ue' && !thresholdOverride) ? []

@@ -1,3 +1,5 @@
+import { pciKey } from './map-colors.js';
+
 // Google Earth presentation-layer carrier colours, converted from KML AABBGGRR to RGB.
 const carrierColors = new Map(Object.entries({
   A: '#FF0000', B: '#00FF00', C: '#800080', DA: '#FF007F', E: '#FFFF00', F: '#00FFFF',
@@ -25,11 +27,11 @@ export function carrierCode(site, ...labels) {
   return '';
 }
 
-export const sectorKey = ({ rat, coords, azimuth, beamwidth, carrier, pci }) =>
-  JSON.stringify([rat, coords, azimuth, beamwidth, carrier, pci]);
+export const sectorKey = ({ rat, coords, azimuth, beamwidth, carrier, pci, channel }) =>
+  JSON.stringify([rat, coords, azimuth, beamwidth, carrier, pci, channel]);
 
-export const siteSectorKey = ({ properties: { RAT }, geometry: { coordinates }, angles, carrier, pci }) =>
-  sectorKey({ rat: RAT, coords: coordinates, ...angles, carrier, pci });
+export const siteSectorKey = ({ properties: { RAT }, geometry: { coordinates }, angles, carrier, pci, channel }) =>
+  sectorKey({ rat: RAT, coords: coordinates, ...angles, carrier, pci, channel });
 
 export function linkedPciCells({ sites, pciRat }, samples) {
   const linked = new Set();
@@ -51,9 +53,10 @@ export function sectorColor({ rat, carrier, pciColor }) {
 
 export function mapSectors({ sectors, pciRat, categoryLegend }, matchPci) {
   if (!matchPci || !pciRat) return sectors;
-  const colors = new Map(categoryLegend.map(({ value, color }) => [value, color]));
+  const colors = new Map(categoryLegend.map(({ value, channel, color }) => [pciKey(value, channel), color]));
   return sectors.map(sector => {
-    const pciColor = sector.rat === pciRat && Number.isInteger(sector.pci) ? colors.get(sector.pci) : undefined;
+    const pciColor = sector.rat === pciRat && Number.isInteger(sector.pci)
+      ? colors.get(pciKey(sector.pci, sector.channel)) ?? colors.get(sector.pci) : undefined;
     return pciColor ? { ...sector, pciColor } : sector;
   });
 }
