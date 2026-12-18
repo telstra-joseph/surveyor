@@ -5,6 +5,7 @@ import { closestSnapshot, mapFeatures, mapWorkbook, parseActix, radioFields } fr
 import { makeKml, makeShapefile } from '../src/gis-export.js';
 import { callAttemptKey, callDropKey, datasets, legendImage, metricName, toSvg } from '../src/charts.js';
 import { cellTooltipRows, comparisonOffsets, mapComparison, sampleRadius } from '../src/map-comparison.js';
+import { playbackClock, sampleTimeline } from '../src/map-timeline.js';
 import { mapLegendExportEntry, mapLegendFilter, mapPointLegend, pciLegendEntries } from '../src/map-colors.js';
 import { reportMapLegend, reportPointLegend } from '../src/report-labels.js';
 import { applyMapThresholds } from '../src/map-thresholds.js';
@@ -14,6 +15,96 @@ import { parseWorkbook } from '../src/survey.js';
 const lte = `SiteID,Latitude,Longitude,Sector_ID,DL_EARFCN,PCI,ECI,Cell_Name
 far,-35,153,B,1725,8,987,Far LTE
 near,-32.8,151.6,A,1725,8,123,`;
+
+test('1x playback reveals 60 points per second regardless of survey length', () => {
+  const short = playbackClock(Array(120).fill(1), 0, 0, 1);
+  const long = playbackClock(Array(4827).fill(1), 0, 0, 1);
+  assert.equal(short(1000, 1), 60);
+  assert.equal(long(1000, 1), 60);
+  assert.equal(long(40_000, 1), 2400);
+  assert.equal(long(80_450, 1), 4827);
+});
+
+test('playback charges each simultaneous point and skips filtered rows', () => {
+  const rows = [1, 2, 2, 2, 3, 4].map(LOG_ROW => ({ properties: { LOG_ROW } }));
+  const timeline = sampleTimeline(rows);
+  const counts = timeline.pointCounts(rows.filter(row => row.properties.LOG_ROW !== 3));
+  const advance = playbackClock(counts, 0, 0, 1);
+  assert.equal(advance(50, 1), 1);
+  assert.equal(advance(70, 1), 3);
+  assert.equal(advance(85, 1), 4);
+});
+
+test('changing playback speed preserves elapsed steps and partial progress without overshooting', () => {
+  const advance = playbackClock(Array(200).fill(1), 10, 1000, 0.25);
+  assert.equal(advance(1040, 2), 10);
+  assert.equal(advance(1045, 8), 11);
+  assert.equal(advance(1145, 0.5), 59);
+  assert.equal(advance(1245, 8), 62);
+  assert.equal(advance(2000, 8), 200);
+});
+
+test('playback highlights simultaneous readings and follows the last one across unsorted devices and filtered rows', () => {
+  const sample = (time, LOG_ROW) => ({ time, properties: { LOG_ROW } });
+  const rows = [sample(300, 2), sample(100, 1), sample(200, 4), sample(300, 1)];
+  const timeline = sampleTimeline(rows);
+  assert.deepEqual(timeline.latestFrame(rows), [rows[0], rows[3]]);
+  const { includes } = timeline.frame(2);
+  assert.deepEqual(timeline.latestFrame(rows.filter(row => includes(row.time))), [rows[2]]);
+  assert.deepEqual(timeline.latestFrame([]), []);
+  const legacy = [...rows, sample(undefined, 3)];
+  assert.deepEqual(sampleTimeline(legacy).latestFrame(legacy), [rows[2]]);
+});
+
+test('playback reveals simultaneous readings together in recorded order across workbooks', async () => {
+  const key = 'LTE_UE_RSRP';
+  const book = async (tag, times) => {
+    const workbook = new ExcelJS.Workbook();
+    workbook.properties.date1904 = true;
+    workbook.addWorksheet('Series Formatted Data').addRows([
+      ['Time', 'Longitude', 'Latitude', key], ...times.map(time => [time, 151, -32, -90]),
+    ]);
+    return mapWorkbook(await parseWorkbook(await workbook.xlsx.writeBuffer(), `${tag}.xlsx`), key, tag, '#000000');
+  };
+  const workbooks = [
+    await book('S1', ['1904-01-03 12:00:00.250', new Date('1904-01-03T12:00:00Z')]),
+    await book('S2', [2.5, '1904-01-04T00:00:01']),
+  ];
+  const { samples } = mapFeatures({ key, workbooks, snapshots: [] });
+  const timeline = sampleTimeline(samples.features);
+  assert.equal(timeline.length, 3);
+  const visible = index => {
+    const { includes } = timeline.frame(index);
+    return samples.features.filter(({ time, properties }) => !includes || includes(time, properties.LOG_ROW))
+      .map(({ properties: p }) => `${p.DEVICE}:${p.LOG_ROW}`);
+  };
+  assert.deepEqual(visible(0), []);
+  assert.deepEqual(visible(1), ['S1:2', 'S2:1']);
+  assert.equal(timeline.frame(2).label, '1904-01-03 12:00:00.250');
+  assert.deepEqual(visible(2), ['S1:1', 'S1:2', 'S2:1']);
+  assert.equal(visible(3).length, 4);
+  const { points } = mapComparison({ key, workbooks, snapshots: [], items: workbooks });
+  assert.deepEqual(points.filter(p => timeline.frame(1).includes(p.time, p.row)).map(p => p.sample), visible(1));
+});
+
+test('time-only logs cross midnight and older or incomplete logs use explicit row playback', async () => {
+  const key = 'LTE_UE_RSRP';
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet('Series Formatted Data').addRows([
+    ['Time', 'Longitude', 'Latitude', key],
+    ['23:59:59', 151, -32, -85], [0, 151, -32, -92], ['invalid', 151, -32, -88],
+  ]);
+  const survey = await parseWorkbook(await workbook.xlsx.writeBuffer(), 'overnight.xlsx');
+  const { samples: { features } } = mapFeatures({ key, workbooks: [mapWorkbook(survey, key, 'S1', '#000000')], snapshots: [] });
+  const timed = sampleTimeline(features.slice(0, 2));
+  assert.equal(timed.frame(1).label, 'Day 1 23:59:59');
+  assert.equal(timed.frame(2).label, 'Day 2 00:00:00');
+  const fallback = sampleTimeline(features);
+  assert.equal(fallback.frame(2).label, 'Row 2');
+  assert.equal(fallback.frame(2).includes(undefined, 3), false);
+  assert.equal(fallback.frame(2).includes(undefined, 1), true);
+  assert.equal(sampleTimeline(features.slice(0, 1)), undefined);
+});
 
 test('default comparison offsets grow with the survey footprint and keep successive layers to the right', () => {
   const view = { viewWidth: 450, viewHeight: 300 };
@@ -145,9 +236,13 @@ UE,-32,151,0,60,${channel},9,124,UE${carrier}M1`, `${rat} ${day}.csv`);
     assert.equal(pci.samples.features[0].properties[`${prefix}_MATCH`], 'PCI/channel candidate');
     const channels = makeMap(channelKey);
     assert.deepEqual(channels.categoryLegend[0].channelBands, [band]);
-    const readings = makeMap(scanKey).samples.features;
+    const scan = makeMap(scanKey);
+    const readings = scan.samples.features;
     assert.equal(readings[0].properties[`${prefix}_NAME`], `SCAN${carrier}M1`);
     assert.equal(readings[1].properties[`${prefix}_MATCH`], 'Unmatched');
+    const detected = detectedCellOverlay(scan, scan.samples);
+    assert.deepEqual(detected.sites.features.map(site => site.properties.CELL_ID), ['123']);
+    assert.deepEqual(detected.sectors.map(sector => sector.rat), [rat]);
 
     survey.metrics[0].series.push([1, 8]);
     survey.metrics[1].series.pop();
@@ -158,6 +253,70 @@ UE,-32,151,0,60,${channel},9,124,UE${carrier}M1`, `${rat} ${day}.csv`);
     assert.equal(unknown.cells, undefined);
     assert.deepEqual(filter.samples(unknown).features.map(f => f.properties.LOG_ROW), [1]);
   }
+});
+
+test('LTE scanner and UE ECI confirm back-facing sectors only with matching PCI and EARFCN within 5 km', () => {
+  const snapshot = parseActix(`SiteID,Latitude,Longitude,Azimuth,Beamwidth,DL_EARFCN,PCI,ECI
+Back,-32.001,151,180,60,1725,8,123
+Remote,-32.06,151,180,60,1725,9,124`, 'LTE 2026-10-13.csv');
+  const rows = [
+    [123, 8, 1725], [null, 8, 1725], [124, 8, 1725], [123, 9, 1725],
+    [123, 8, 1800], [124, 9, 1725], [123, 8, null], [123, null, 1725],
+  ];
+  const series = column => rows.flatMap((row, i) => row[column] == null ? [] : [[i, row[column]]]);
+  const scan = 'LTE_Scan_RSRP_SortedBy_RSRP_0';
+  const survey = {
+    filename: 'lte.xlsx',
+    geography: rows.map(LTE => ({ coords: [151, -32], day: snapshot.day, radio: { LTE } })),
+    metrics: [
+      { key: 'LTE_Scan_ECI_SortedBy_RSRP_1', series: [[1, 123]] },
+      { key: 'LTE_Scan_ECI_SortedBy_RSRP_0', series: series(0) },
+      { key: 'LTE_Scan_PCI_SortedBy_RSRP_0', series: series(1) },
+      { key: 'LTE_Scan_EARFCN', series: series(2) },
+      ...[scan, 'LTE_UE_RSRP'].map(key => ({ key, series: rows.map((_, i) => [i, -95]) })),
+    ],
+  };
+  for (const key of [scan, 'LTE_Scan_EARFCN', 'LTE_UE_RSRP']) {
+    const { samples } = mapFeatures({ key, snapshots: [snapshot], workbooks: [mapWorkbook(survey, key, 'S1', '#000000')] });
+    const [first, ...others] = samples.features;
+    assert.equal(first.properties.L_CELL, '123', key);
+    assert.deepEqual(first.siteLinks, [{ siteId: 0, exact: true }], key);
+    assert.ok(others.every(sample => sample.properties.L_MATCH === 'Unmatched' && !sample.siteLinks), key);
+  }
+});
+
+test('NR scanner NCI confirms only the same PCI and NR-ARFCN without borrowing a handset identity', () => {
+  const snapshot = parseActix(`SiteID,Latitude,Longitude,Azimuth,Beamwidth,DL_NR_ARFCN,NR_PCI,NCI
+Back,-32.001,151,180,60,527070,424,12345678901
+Remote,-32.06,151,180,60,527070,425,12345678902`, 'NR 2026-10-13.csv');
+  const key = 'NR_Scan_SS_RSRP_SortedBy_RSRP_0';
+  const readings = [
+    [12345678901, 424, 527070], [null, 424, 527070], [12345678902, 424, 527070],
+    [12345678901, 424, 176890], [12345678902, 425, 527070],
+  ];
+  const series = column => readings.flatMap((row, i) => row[column] == null ? [] : [[i, row[column]]]);
+  const makeMap = extra => {
+    const survey = {
+      filename: 'scan.xlsx',
+      geography: readings.map(NR => ({ coords: [151, -32], day: snapshot.day, radio: { NR } })),
+      metrics: [
+        { key, series: readings.map((_, i) => [i, -95]) },
+        { key: 'NR_Scan_PCI_SortedBy_RSRP_0', series: series(1) },
+        { key: 'NR_Scan_NR_ARFCN', series: series(2) },
+        ...extra,
+      ],
+    };
+    return mapFeatures({ key, snapshots: [snapshot], workbooks: [mapWorkbook(survey, key, 'S1', '#000000')] });
+  };
+  const rrc = { key: radioFields.NR[0], series: series(0) };
+  for (const identity of [rrc, { key: 'NR_Scan_NCI_SortedBy_RSRP_0', series: series(0) }]) {
+    const [first, ...others] = makeMap([identity]).samples.features;
+    assert.equal(first.properties.N_CELL, '12345678901');
+    assert.deepEqual(first.siteLinks, [{ siteId: 0, exact: true }]);
+    assert.ok(others.every(sample => !sample.siteLinks));
+  }
+  const mixed = makeMap([rrc, { key: radioFields.NR[1], series: series(1) }]);
+  assert.ok(mixed.samples.features.every(sample => !sample.siteLinks));
 });
 
 test('groups and deduplicates sector bands without guessing unmapped frequencies', () => {
@@ -554,16 +713,18 @@ test('NR checks duplicate identities and falls back on conflicting PCI without r
   const snapshot = parseActix(`SiteID,Latitude,Longitude,Azimuth,Beamwidth,DL_NR_ARFCN,NR_PCI,NCI,CELL_NAME
 Back,-32.001,151,180,60,527070,424,101,Back
 Omni,-32.044,151,,360,527070,424,101,Omni
+Confirmed,-32.002,151,180,60,527070,424,103,Confirmed
+Incomplete,-32.043,151,,360,,424,103,Incomplete
 Outside,-32.046,151,,,527070,425,102,Outside`, 'NR 2026-10-13.csv');
   const key = 'NR_UE_PCI_0';
   const survey = {
-    filename: 'UE1.xlsx', metrics: [{ key, series: [[0, 424], [1, 424], [2, 425]] }],
-    geography: [[101, 424], [102, 424], [null, 425]].map(([id, pci]) =>
+    filename: 'UE1.xlsx', metrics: [{ key, series: [[0, 424], [1, 424], [2, 425], [3, 424]] }],
+    geography: [[101, 424], [102, 424], [null, 425], [103, 424]].map(([id, pci]) =>
       ({ coords: [151, -32], day: snapshot.day, radio: { NR: [id, pci, 527070] } })),
   };
   const map = mapFeatures({ key, snapshots: [snapshot], workbooks: [mapWorkbook(survey, key, 'S1', '#000000')] });
   assert.deepEqual(map.samples.features.map(({ properties: p }) => [p.N_NAME, p.N_MATCH]), [
-    ['Omni', 'Duplicate ID'], ['Omni', 'PCI/channel candidate'], ['', 'Unmatched'],
+    ['Omni', 'Duplicate ID'], ['Omni', 'PCI/channel candidate'], ['', 'Unmatched'], ['Confirmed', 'Duplicate ID'],
   ]);
 });
 
@@ -891,6 +1052,15 @@ site,-32,151,0,60,650000,8,223`, 'actix 2026-10-13.csv');
   const isolate = value => summarize(detectedCellOverlay(overlay, filter.samples(filter.entries.find(entry => entry.value === value))));
   assert.deepEqual(isolate(8), { cells: ['123'], sectors: [['LTE', 0, 8, color(8)]] });
   assert.deepEqual(isolate(10), { cells: [], sectors: [] });
+
+  const signal = 'LTE_UE_RSRP';
+  survey.metrics.push({ key: signal, series: [[0, -90], [1, -110]] });
+  const signalMap = mapFeatures({ workbooks: [mapWorkbook(survey, signal, 'S1', '#000000')],
+    key: signal, snapshots: [lteSnapshot, nrSnapshot] });
+  const firstSample = { features: signalMap.samples.features.slice(0, 1) };
+  const detected = detectedCellOverlay(signalMap, firstSample);
+  assert.deepEqual(detected.sites.features.map(site => site.properties.CELL_ID), ['123', '223']);
+  assert.deepEqual(detected.sectors.map(({ rat, azimuth }) => [rat, azimuth]), [['LTE', 0], ['NR', 0]]);
 });
 
 test('matches unidentified logs as assumed Telstra but skips logs with non-Telstra evidence', async () => {

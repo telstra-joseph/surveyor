@@ -26,7 +26,16 @@ function scanRadioFields(key, metrics, rat) {
     if (rank && usesCommonChannel) ranks.push('');
     return ranks.map(candidate => keys.find(field => scanRank(field) === candidate)).find(Boolean);
   };
-  return [find(pciKpiRat, false), find(channelKpiRat, true)];
+  const pci = find(pciKpiRat, false);
+  const pciRank = pci && scanRank(pci);
+  const idFields = rat === 'LTE' ? ['lte_scan_eci'] : ['nr_scan_nci', 'nr_scan_cellidentity'];
+  let identity = pci && metrics.find(field => idFields.some(name => field.key.toLowerCase() === name + pciRank))?.key;
+  // Some scanner exports decode the primary NCI in RRC rather than a ranked scan column.
+  if (!identity && rat === 'NR' && pci && ['', '_0', '_sortedby_rsrp_0'].includes(pciRank)
+      && !metrics.some(field => /^NR_UE_/i.test(field.key))) {
+    identity = radioFields.NR[0];
+  }
+  return [identity, pci, find(channelKpiRat, true)];
 }
 
 export function mapWorkbook(survey, key, tag, color) {
@@ -57,6 +66,22 @@ export function surveyDay(value, date1904) {
     return isoDay(new Date(Date.UTC(date1904 ? 1904 : 1899, date1904 ? 0 : 11, date1904 ? 1 : 30) + Math.floor(value) * dayMs).toISOString());
   }
   return '';
+}
+
+// Excel dates describe the recorded wall clock, not the browser's local time zone.
+export function surveyTime(value, day) {
+  if (value instanceof Date) return Number.isFinite(+value) ? +value : undefined;
+  const midnight = day ? Date.parse(day) : 0;
+  if (typeof value === 'number' && (day || (value >= 0 && value < 1))) {
+    return midnight + Math.round((value % 1) * dayMs);
+  }
+  if (typeof value !== 'string') return;
+  const clock = day ? value.trim().slice(11).trim() : value.trim();
+  const match = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?Z?$/.exec(clock);
+  if (!match) return;
+  const [, hours, minutes, seconds = '0', fraction = ''] = match;
+  if (+hours > 23 || +minutes > 59 || +seconds > 59) return;
+  return midnight + (+hours * 3600 + +minutes * 60 + +seconds) * 1000 + Number(fraction.padEnd(3, '0').slice(0, 3));
 }
 
 const identifier = value => {
@@ -201,8 +226,8 @@ function servingIdentities(survey, identity, physical, frequency, includeExplici
   return carried;
 }
 
-function matchCell({ ids, nodes, pairs }, [id, pci, channel], coords, servingLte, nodeId) {
-  let usingId = !servingLte && Number.isSafeInteger(id) && id > 0;
+function matchCell({ ids, nodes, pairs }, [id, pci, channel], coords, servingNr, nodeId) {
+  let usingId = servingNr && Number.isSafeInteger(id) && id > 0;
   let candidates;
   if (usingId) {
     const identified = ids.get(id);
@@ -221,27 +246,26 @@ function matchCell({ ids, nodes, pairs }, [id, pci, channel], coords, servingLte
   }
   if (!candidates?.length) return { match: 'Unmatched' };
   const inferred = candidates.length > 1 || (!usingId && !usingNode);
+  // Duplicate inventory records with the same identity and radio pair cannot confirm a sector.
+  const confirmations = id > 0 ? candidates.filter(cell => cell.id === id && (usingNode ||
+    (pci != null && channel != null && cell.pci === pci && cell.channel === channel))) : [];
+  const confirmed = confirmations.length === 1 ? confirmations[0] : undefined;
   let cell, km = Infinity, count = 0;
   let tied = false;
-  let confirmed, confirmedKm, confirmations = 0;
+  let confirmedKm;
   for (const candidate of candidates) {
     const gap = candidate.coords ? distance(coords, candidate.coords) : Infinity;
-    const sameEci = servingLte && id > 0 && candidate.id === id;
-    if (inferred && (gap > maxCandidateKm || (!sameEci && !facesSample(candidate, coords)))) continue;
+    if (inferred && (gap > maxCandidateKm || (candidate !== confirmed && !facesSample(candidate, coords)))) continue;
     count++;
-    if (sameEci) {
-      confirmations++;
-      confirmed = candidate;
-      confirmedKm = gap;
-    }
+    if (candidate === confirmed) confirmedKm = gap;
     if (!cell || gap < km) { cell = candidate; km = gap; tied = false; }
     else if (gap === km) tied = true;
   }
   if (!cell) return { match: 'Unmatched' };
   let match = usingId ? (inferred ? 'Duplicate ID' : 'Exact ID') : 'PCI/channel candidate';
-  if (servingLte) {
-    // ECI can confirm a sector on the node, but never override a closer PCI/EARFCN fallback.
-    if (confirmations === 1 && (usingNode || (confirmed.coords && confirmedKm === km))) {
+  if (!usingId) {
+    // A reported identity can confirm a sector, but never override a closer PCI/channel fallback.
+    if (confirmedKm !== undefined && (usingNode || confirmedKm === km)) {
       cell = confirmed;
       km = confirmedKm;
       match = 'Exact ID';
@@ -290,12 +314,11 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
         CATEGORY: typeof value === 'string' ? value : '', WORKBOOK: survey.filename, DEVICE: tag, LOG_ROW: row, SURVEYDAY: day,
         COLOR: event?.color ?? color,
         NETWORK: survey.network === 'telstra' ? 'Telstra' : survey.network === 'other' ? 'Non-Telstra evidence' : 'Telstra (assumed)' };
-      const sample = { type: 'Feature', geometry: { type: 'Point', coordinates: coords }, properties: props };
+      const sample = { type: 'Feature', geometry: { type: 'Point', coordinates: coords }, properties: props, time: location.time };
       for (const [rat, prefix] of [['LTE', 'L'], ['NR', 'N']]) {
         if (scanRat && rat !== scanRat) continue;
         const useServing = !scanRat && (rat !== channelRat || key === radioFields[rat][2]);
-        const servingLte = useServing && rat === 'LTE';
-        const values = scanReadings ? [null, ...scanReadings.map(readings => readings.get(row))]
+        const values = scanReadings ? scanReadings.map(readings => readings.get(row))
           : useServing ? radio[rat] || [] : [];
         let pciGroup;
         if (rat === pciRat) {
@@ -309,7 +332,7 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
           pciGroup = pciGroups.get(groupKey);
           pciGroup.count++;
         }
-        const nodeId = servingLte ? nodeIds?.get(row) : undefined;
+        const nodeId = useServing && rat === 'LTE' ? nodeIds?.get(row) : undefined;
         const hasRadio = values.some(value => value != null) || (Number.isSafeInteger(nodeId) && nodeId > 0);
         if (!hasRadio && rat !== channelRat) continue;
         if (survey.network === 'other') {
@@ -327,7 +350,8 @@ export function mapFeatures({ workbooks, snapshots, key, maxDays = 7, legendMode
         if (!indexes.has(snapshot)) indexes.set(snapshot, indexCells(snapshot, rat === channelRat));
         const index = indexes.get(snapshot);
         const carriedId = hasRadio && rat === 'NR' ? nrIdentities?.get(row) : undefined;
-        const match = matchCell(index, carriedId === undefined ? values : [carriedId, values[1], values[2]], coords, servingLte, nodeId);
+        const match = matchCell(index, carriedId === undefined ? values : [carriedId, values[1], values[2]], coords,
+          useServing && rat === 'NR', nodeId);
         if (rat === channelRat) {
           const candidates = index.bandsByChannel.get(value);
           const matchedBand = match.unambiguous && match.channel === value && carrierBand(rat, match.carrier);

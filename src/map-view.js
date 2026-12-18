@@ -351,6 +351,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     comparisonOutline.style.border = `${sampleOutlineWeight}px solid ${sampleOutlineColor}`;
   }
   let comparisonCanvas, comparisonContext, comparisonFrame, comparisonLayers = [], comparisonFilter;
+  let timeFilter;
   let resolvedComparisonOffsets = [];
   const comparisonHits = new Map(), visibleComparisons = new Map(), primarySamples = new Map();
   const hoverTooltip = capture ? null : L.tooltip({ direction: 'top', offset: [0, -6], className: 'survey-point-tooltip' });
@@ -387,8 +388,8 @@ export function createMapView(element, selector, reportError, capture = false, {
   function closeHoverTooltip() {
     hoverTooltip?.remove();
     tooltipSample = undefined;
-    clearCellHighlights();
     setHoveredComparison();
+    updateCellHighlights();
   }
   function setHoveredComparison(hit, anchor) {
     if (hoveredComparison?.hit === hit) return;
@@ -416,10 +417,10 @@ export function createMapView(element, selector, reportError, capture = false, {
       if (primary) append(primary.KPI, metricName(primary.KPI), sampleValue(primary));
       for (const { key, name, value } of visibleComparisons.get(sample) || []) append(key, name, value);
       for (const [label, value] of cellTooltipRows(hoveredPoint)) append(null, label, value);
-      highlightHoveredCells();
       hoverTooltip.setContent(content);
       tooltipSample = sample;
       tooltipKpi = hoveredKpi;
+      updateCellHighlights();
     }
     hoverTooltip.setLatLng(anchor);
     if (!map.hasLayer(hoverTooltip)) hoverTooltip.addTo(map);
@@ -466,8 +467,9 @@ export function createMapView(element, selector, reportError, capture = false, {
     for (const [index, { key, name, points, sites }] of comparisonLayers.entries()) {
       const [dx, dy] = resolvedComparisonOffsets[index];
       let visible = false;
-      for (const { coords, color, sample, value, siteLinks, L_NAME, L_KM, N_NAME, N_KM } of points) {
+      for (const { coords, color, sample, value, siteLinks, L_NAME, L_KM, N_NAME, N_KM, time, row } of points) {
         if (comparisonFilter && !comparisonFilter.has(sample)) continue;
+        if (timeFilter && !timeFilter(time, row)) continue;
         const point = map.latLngToContainerPoint(L.GeoJSON.coordsToLatLng(coords));
         const x = point.x + dx, y = point.y + dy;
         if (x <= -sampleRadius || x >= width + sampleRadius || y <= -sampleRadius || y >= height + sampleRadius) continue;
@@ -627,6 +629,7 @@ export function createMapView(element, selector, reportError, capture = false, {
   const sitesByCell = new Map(), sectorSymbols = new Map();
   const centreMarkers = new WeakMap();
   const highlightedCells = new Set();
+  let playbackCells = new Set();
   let includesSite;
   let sectorTargets = [];
   let cellPopupTimer;
@@ -866,18 +869,26 @@ export function createMapView(element, selector, reportError, capture = false, {
     for (const icon of highlightedCells) icon.classList.remove('actix-highlight');
     highlightedCells.clear();
   }
-  function highlightHoveredCells() {
+  function setPlaybackCells(samples) {
+    if (!samples.length && !playbackCells.size) return;
+    playbackCells = new Set(samples.flatMap(sample => (sample.siteLinks || []).map(link => link.siteId)));
+    updateCellHighlights();
+  }
+  function updateCellHighlights() {
     clearCellHighlights();
     if (!showActix) return;
-    for (const { siteId } of (hoveredComparison?.hit ?? hovered)?.siteLinks || []) {
-      const site = hoveredSite(siteId);
-      if (!site) continue;
+    function highlight(site) {
+      if (!site) return;
       const marker = sectorSymbols.get(siteSectorKey(site))?.marker ?? centreMarkers.get(site);
       const icon = marker?.getElement();
       if (icon) {
         icon.classList.add('actix-highlight');
         highlightedCells.add(icon);
       }
+    }
+    for (const siteId of playbackCells) highlight(sitesById.get(siteId));
+    if (tooltipSample !== undefined) {
+      for (const { siteId } of (hoveredComparison?.hit ?? hovered)?.siteLinks || []) highlight(hoveredSite(siteId));
     }
   }
   function drawHoverLinks() {
@@ -921,6 +932,9 @@ export function createMapView(element, selector, reportError, capture = false, {
     selectedOutline = L.circleMarker(latLng, { renderer: lineRenderer, interactive: false, radius: sampleRadius,
       className: 'selected-sample-outline', color: outlineColor(feature.properties), weight: sampleOutlineWeight, fill: false }).addTo(map);
   }
+  function centerSample(feature) {
+    map.panTo(L.GeoJSON.coordsToLatLng(feature.geometry.coordinates), { animate: false });
+  }
   map.on('popupclose', ({ popup }) => {
     if (popup !== selectedPopup) return;
     selected = selectedPopup = undefined;
@@ -935,6 +949,8 @@ export function createMapView(element, selector, reportError, capture = false, {
     drawHoverLinks();
   }
   function clearLayers() {
+    timeFilter = undefined;
+    playbackCells.clear();
     clearHover();
     closeHoverTooltip();
     primarySamples.clear();
@@ -977,7 +993,9 @@ export function createMapView(element, selector, reportError, capture = false, {
             if (hovered === feature) clearHover();
           },
           click: ({ layerPoint }) => {
-            if (sectorAt(layerPoint)) cellPopupTimer = setTimeout(() => selectSample(feature), 300);
+            if (sectorAt(layerPoint)) cellPopupTimer = setTimeout(() => {
+              if (layer.options.interactive) selectSample(feature);
+            }, 300);
             else selectSample(feature);
           },
         });
@@ -987,6 +1005,20 @@ export function createMapView(element, selector, reportError, capture = false, {
     fitPoints = samples.features.map(({ geometry: { coordinates } }) => coordinates);
     for (const [lon, lat] of fitPoints) bounds.extend([lat, lon]);
     return Math.min(samples.features.length, mapPreviewLimit);
+  }
+  function setTimeFilter(filter) {
+    if (!filter && !timeFilter) return;
+    timeFilter = filter;
+    const visible = feature => !filter || filter(feature.time, feature.properties.LOG_ROW);
+    if (selected && !visible(selected)) selectedPopup.close();
+    if (hovered && !visible(hovered)) clearHover();
+    if (hoveredComparison) closeHoverTooltip();
+    // Keep the preview, viewport and comparison offsets stable as points accumulate.
+    points.eachLayer(layer => {
+      const show = visible(layer.feature);
+      if (layer.options.interactive !== show) layer.setStyle({ interactive: show, fill: show, stroke: false });
+    });
+    drawComparisons();
   }
   function setSiteOverlay({ sites, sectors, includesSite: filter }) {
     clearCellHighlights();
@@ -1050,7 +1082,7 @@ export function createMapView(element, selector, reportError, capture = false, {
     });
     cells = L.layerGroup([...sectorMarkers, cellMarkers, ...labels.map(({ marker }) => marker)]);
     if (showActix && bounds.isValid()) cells.addTo(map);
-    if (tooltipSample !== undefined) highlightHoveredCells();
+    updateCellHighlights();
     placeLabels();
     drawLinks();
     return visibleSites.features.length;
@@ -1077,7 +1109,7 @@ export function createMapView(element, selector, reportError, capture = false, {
   return { render, editMarkers, adjustPlanCorners, setComparisons, drawComparisons, comparisonOffsetAt: index => resolvedComparisonOffsets[index], setBasemap, setSiteStyle, setPlanStyle, planIsBasemap, setFloorPlan, setBearing(degrees) {
     if (setBearing(degrees)) quiet = true;
   }, getBearing: () => normalBearing(map.getBearing()),
-    alignToFloorPlan, planar, fit, resize: () => map.invalidateSize(), clear, selectSample, setSiteOverlay, setSamples(samples) {
+    alignToFloorPlan, planar, fit, resize: () => map.invalidateSize(), clear, selectSample, centerSample, setSiteOverlay, setTimeFilter, setPlaybackCells, setSamples(samples) {
     if (selected && !samples.features.includes(selected)) selectedPopup.close();
     const plotted = renderSamples(samples);
     placeLabels();
@@ -1095,7 +1127,7 @@ export function createMapView(element, selector, reportError, capture = false, {
   }, setCells(show) {
     showActix = show;
     if (cells) show ? cells.addTo(map) : cells.remove();
-    if (tooltipSample !== undefined) highlightHoveredCells();
+    updateCellHighlights();
     placeLabels();
     drawLinks();
   } };

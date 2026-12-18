@@ -4,7 +4,7 @@ import { mapLegendEntryLabel, mapLegendExportEntry, mapLegendFilter, mapPointLeg
 import { importFiles, orderWorkbookBatch, workerRequest } from './workers.js';
 import { cellDescription, createMapView } from './map-view.js';
 import { supportsMapThresholds } from './map-thresholds.js';
-import { detectedCellOverlay, filterCellOverlay, linkedPciCells, mapSectors, samplesLinkedToCells, sectorLegendGroups } from './sector-style.js';
+import { detectedCellOverlay, filterCellOverlay, linkedCells, mapSectors, samplesLinkedToCells, sectorLegendGroups } from './sector-style.js';
 import { mapImage, stackImages, svgImage } from './image-export.js';
 import { hasWorkspace, loadImports, loadWorkspace, saveImports, saveWorkspace } from './saved-imports.js';
 import { parseWorkspace, validateWorkspace, workspaceSnapshot } from './workspace.js';
@@ -13,7 +13,8 @@ import { reportOptions } from './report-options.js';
 import { sortableList } from './sortable-list.js';
 import { mapWorkbook, validCoordinates } from './geo.js';
 import { affineTransform, georeferencePlan, positionSurvey } from './indoor.js';
-import { sampleIdentity, sampleValue } from './map-comparison.js';
+import { previewSamples, sampleIdentity, sampleValue } from './map-comparison.js';
+import { playbackClock, sampleTimeline } from './map-timeline.js';
 
 const $ = id => document.getElementById(id);
 const themeSwitch = $('theme-switch');
@@ -274,21 +275,108 @@ function applySampleFilter(entry, button) {
   if (entry && button) button.setAttribute('aria-pressed', 'true');
   const count = active.visibleSamples.features.length;
   const plotted = mapView.setSamples(active.visibleSamples);
+  page = 0;
+  seekTimeline(timelineSlider.valueAsNumber);
+  if (playback) startPlayback();
   drawComparisonLayers();
   if (detectedOnly()) refreshSiteOverlay();
-  if (active.map.pciRat && !keepViewport) {
+  if (active.map.pciRat && !keepViewport && !followingTimeline()) {
     const cells = entry && $('show-sites').checked
-      ? linkedPciCells({ sites: displayedSiteOverlay().sites, pciRat: active.map.pciRat }, active.visibleSamples) : [];
+      ? linkedCells({ sites: displayedSiteOverlay().sites, pciRat: active.map.pciRat }, active.visibleSamples) : [];
     mapView.fit(cells);
   }
   $('legend-filter-status').textContent = entry
-    ? `Showing ${format(count)} of ${format(active.map.samples.features.length)} mapped samples: ${entry.label}.`
+    ? `${format(count)} of ${format(active.map.samples.features.length)} mapped samples match: ${entry.label}.`
       + (plotted < count ? ` Map preview draws ${format(plotted)} points.` : '')
-    : 'Showing all mapped samples.';
-  page = 0;
-  active.pages = Math.max(1, Math.ceil(count / 100));
+    : 'Sample filter cleared.';
+}
+
+const timelineSlider = $('timeline-slider');
+const timelinePlay = $('timeline-play');
+const timelineSpeed = $('timeline-speed');
+const timelineFollow = $('timeline-follow');
+const highlightConnected = $('highlight-connected-cell');
+let playback;
+
+const followingTimeline = () => timelineFollow.checked && active?.timeline && active.playbackRows.length > 0;
+function updatePlaybackLocation() {
+  const highlight = highlightConnected.checked && timelineSlider.valueAsNumber < active.timeline.length;
+  const latest = highlight || followingTimeline() ? active.timeline.latestFrame(active.playbackRows) : [];
+  if (followingTimeline()) mapView.centerSample(latest.at(-1));
+  mapView.setPlaybackCells(highlight ? latest : []);
+}
+
+function updatePlaybackButton() {
+  const label = playback ? 'Pause' : 'Play';
+  timelinePlay.title = label;
+  timelinePlay.setAttribute('aria-label', label);
+  timelinePlay.classList.toggle('playing', Boolean(playback));
+}
+
+function pauseTimeline() {
+  clearInterval(playback?.timer);
+  playback = undefined;
+  updatePlaybackButton();
+}
+
+function resetTimeline() {
+  pauseTimeline();
+  mapView?.setPlaybackCells([]);
+  $('map-timeline').hidden = true;
+  if (active) {
+    delete active.timeline;
+    delete active.playbackRows;
+  }
+}
+
+function seekTimeline(index) {
+  const { timeline, visibleSamples: { features } } = active;
+  const frame = timeline?.frame(index);
+  const includes = frame?.includes;
+  mapView.setTimeFilter(includes);
+  active.playbackRows = includes ? features.filter(({ time, properties }) => includes(time, properties.LOG_ROW)) : features;
+  const count = active.playbackRows.length;
+  if (frame) {
+    timelineSlider.value = index;
+    const position = `${frame.label} · ${format(count)} / ${format(features.length)} points`;
+    $('timeline-position').textContent = position;
+    timelineSlider.setAttribute('aria-valuetext', position);
+    updatePlaybackLocation();
+    if (index === timeline.length) pauseTimeline();
+  }
+  const pages = Math.max(1, Math.ceil(count / 100));
+  page = Math.min(page, pages - 1);
+  active.pages = pages;
   renderPagination();
   renderTable();
+}
+
+timelineSlider.addEventListener('input', () => {
+  pauseTimeline();
+  seekTimeline(timelineSlider.valueAsNumber);
+});
+$('timeline-end').addEventListener('click', () => seekTimeline(active.timeline.length));
+timelineFollow.addEventListener('change', updatePlaybackLocation);
+highlightConnected.addEventListener('change', () => {
+  if (active?.timeline) updatePlaybackLocation();
+});
+timelineSpeed.addEventListener('change', () => playback?.tick());
+timelinePlay.addEventListener('click', () => {
+  if (playback) return pauseTimeline();
+  if (timelineSlider.valueAsNumber === active.timeline.length) seekTimeline(0);
+  startPlayback();
+});
+
+function startPlayback() {
+  clearInterval(playback?.timer);
+  const counts = active.timeline.pointCounts(previewSamples(active.visibleSamples.features));
+  const advance = playbackClock(counts, timelineSlider.valueAsNumber, performance.now(), Number(timelineSpeed.value));
+  const tick = () => {
+    const next = advance(performance.now(), Number(timelineSpeed.value));
+    if (next !== timelineSlider.valueAsNumber) seekTimeline(next);
+  };
+  playback = { tick, timer: setInterval(tick, 50) };
+  updatePlaybackButton();
 }
 
 function renderSwatches(element, entries) {
@@ -302,7 +390,7 @@ function renderSwatches(element, entries) {
   });
 }
 
-const detectedOnly = () => Boolean(active?.map?.pciRat && $('site-detected-only').checked);
+const detectedOnly = () => $('site-detected-only').checked;
 
 function siteOverlay() {
   const { map, visibleSamples } = active;
@@ -409,7 +497,7 @@ const mapGlyph = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="t
 function renderTable() {
   if (!active || !$('data-details').open) return;
   const { mode, title, items, rows } = active;
-  const mapRows = mode === 'map' ? active.visibleSamples?.features.slice(page * 100, (page + 1) * 100) || [] : [];
+  const mapRows = mode === 'map' ? active.playbackRows?.slice(page * 100, (page + 1) * 100) || [] : [];
   const heading = $('source-table-title');
   heading.textContent = mode === 'series' ? `${title}: source samples on this page` : title;
   if (mode === 'map') {
@@ -525,11 +613,14 @@ function renderPagination() {
     $(`${prefix}next`).setAttribute('aria-disabled', String(page >= pages - 1));
   }
   $('page').textContent = `Page ${page + 1} of ${pages}`;
-  $('source-page').setAttribute('aria-live', mode === 'histogram' ? 'off' : 'polite');
-  $('source-page').textContent = `Source values ${page + 1} of ${pages}`;
+  const sourcePage = $('source-page');
+  const description = `Source values ${page + 1} of ${pages}`;
+  sourcePage.setAttribute('aria-live', mode === 'histogram' || playback ? 'off' : 'polite');
+  if (sourcePage.textContent !== description) sourcePage.textContent = description;
 }
 
 function resetMap() {
+  resetTimeline();
   collapseMap();
   mapRequest?.abort();
   mapRequest = undefined;
@@ -551,6 +642,7 @@ function setMapImageActions(disabled) {
 }
 
 async function renderMap(preserveSelection = false, keepViewport = false) {
+  resetTimeline();
   const replacing = Boolean(mapRequest);
   mapRequest?.abort();
   const controller = mapRequest = new AbortController();
@@ -623,7 +715,12 @@ async function renderMap(preserveSelection = false, keepViewport = false) {
       active.legendFilter = mapLegendFilter(map, entries);
       renderLegend(title, active.legendFilter.entries, active.legendFilter, showCounts);
     }
-    active.pages = Math.max(1, Math.ceil(map.samples.features.length / 100));
+    active.timeline = sampleTimeline(map.samples.features);
+    if (active.timeline) {
+      timelineSlider.max = active.timeline.length;
+      timelineSlider.setAttribute('aria-label', active.timeline.recorded ? 'Survey time' : 'Survey log row');
+      $('map-timeline').hidden = false;
+    }
     const visibleOverlay = displayedSiteOverlay();
     const { plotted, sitesPlotted } = mapView.render({ ...map, ...visibleOverlay },
       $('show-sites').checked, preserveSelection, keepViewport);
@@ -638,8 +735,7 @@ async function renderMap(preserveSelection = false, keepViewport = false) {
       + (plotted < count || sitesPlotted < visibleOverlay.sites.features.length ? ` Map preview shows ${format(plotted)} samples and ${format(sitesPlotted)} cells; GIS downloads include all points.` : ''));
     setMapActions(!count);
     if (planar) for (const id of ['download-kml', 'download-shp', 'basemap']) $(id).disabled = true;
-    renderPagination();
-    renderTable();
+    seekTimeline(active.timeline?.length);
     void renderComparisons();
   } catch (error) {
     if (!controller.signal.aborted) sourceStatus('map-status', `Map could not be prepared: ${error.message}`, true);
@@ -748,7 +844,7 @@ function drawComparisonLayers(fitIfHidden = false) {
     ? new Set(active.visibleSamples.features.map(({ properties }) => sampleIdentity(properties))) : undefined;
   mapView.setComparisons(active.comparisons.map(({ key, name, points, sites }) => ({
     key, name, points, sites, offset: customComparisonOffsets.get(key),
-  })), filter, fitIfHidden);
+  })), filter, fitIfHidden && !followingTimeline());
 }
 
 async function renderComparisons() {
@@ -1580,8 +1676,7 @@ function updateSiteControls() {
   $('site-controls').hidden = !days?.length;
   if (days?.length) $('site-controls-dates').textContent = days.join(', ');
   $('site-pci-colors-field').hidden = !active?.map?.pciRat;
-  $('site-detected-only-field').hidden = !active?.map?.pciRat;
-  for (const id of ['show-hover-links', 'site-pci-colors', 'site-detected-only', ...siteSliders]) $(id).disabled = !$('show-sites').checked;
+  for (const id of ['show-hover-links', 'highlight-connected-cell', 'site-pci-colors', 'site-detected-only', ...siteSliders]) $(id).disabled = !$('show-sites').checked;
 }
 for (const id of siteSliders) {
   $(id).addEventListener('input', event => {
@@ -1614,13 +1709,13 @@ function updateMapSize() {
 function collapseMap() {
   if (!expandedMap.open) return;
   expandedMap.close();
-  $('map-frame').append($('survey-map'));
+  $('map-frame').append($('survey-map'), $('map-timeline'));
   updateMapSize();
 }
 
 expandMap.addEventListener('click', () => {
   if (expandedMap.open) return collapseMap();
-  expandedMap.append($('survey-map'));
+  expandedMap.append($('survey-map'), $('map-timeline'));
   expandedMap.showModal();
   updateMapSize();
 });
@@ -1904,7 +1999,7 @@ window.addEventListener('appinstalled', () => { $('install').hidden = true; });
 
 const workspaceDialog = $('workspace-dialog');
 const workspaceValues = ['image-format', ...siteSliders];
-const workspaceChecks = ['map-legend', 'show-sites', 'show-hover-links', 'site-pci-colors', 'site-detected-only'];
+const workspaceChecks = ['map-legend', 'show-sites', 'show-hover-links', 'highlight-connected-cell', 'site-pci-colors', 'site-detected-only'];
 const readControls = (ids, property) => Object.fromEntries(ids.map(id => [id, $(id)[property]]));
 function currentWorkspace() {
   return workspaceSnapshot({ surveys, snapshots, plans }, {

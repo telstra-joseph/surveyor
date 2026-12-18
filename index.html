@@ -138,8 +138,9 @@
               <div class="filters site-toggles">
                 <label class="checkbox-label"><input type="checkbox" id="show-sites" checked> Show sites</label>
                 <label class="checkbox-label"><input type="checkbox" id="show-hover-links" checked> Show cell links on hover</label>
+                <label class="checkbox-label"><input type="checkbox" id="highlight-connected-cell"> Highlight connected cell</label>
                 <label class="checkbox-label" id="site-pci-colors-field" hidden><input type="checkbox" id="site-pci-colors"> Match cell colours to PCI legend</label>
-                <label class="checkbox-label" id="site-detected-only-field" hidden><input type="checkbox" id="site-detected-only"> Show only detected cells</label>
+                <label class="checkbox-label"><input type="checkbox" id="site-detected-only"> Show only detected cells</label>
               </div>
               <div class="filters map-sliders">
                 <div><label for="site-size">Size</label> <span id="site-size-value" aria-hidden="true">100%</span>
@@ -176,6 +177,7 @@
               </div>
             </fieldset>
             </details>
+            <div class="map-plot">
             <p id="map-scale" hidden></p>
             <div id="map-frame">
               <div id="survey-map" role="region" aria-label="Interactive KPI map" tabindex="0">
@@ -192,6 +194,32 @@
                       <path d="M3 9h6V3m6 0v6h6M9 21v-6H3m12 6v-6h6"/>
                     </svg>
                   </button>
+                </div>
+              </div>
+              <div id="map-timeline" role="group" aria-label="Survey playback" hidden>
+                <button type="button" id="timeline-play" aria-label="Play" title="Play" aria-controls="survey-map">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M6 3v18l15-9Z"/>
+                    <path d="M5 3h5v18H5zM14 3h5v18h-5z"/>
+                  </svg>
+                </button>
+                <input type="range" id="timeline-slider" min="0" step="1" aria-label="Survey time" aria-controls="survey-map">
+                <span id="timeline-position"></span>
+                <button type="button" id="timeline-end" aria-controls="survey-map" title="Jump to the end of the survey">End</button>
+                <div class="timeline-options">
+                  <select id="timeline-speed" aria-label="Playback speed" title="Playback speed">
+                    <option value="0.25">0.25x</option>
+                    <option value="0.5">0.5x</option>
+                    <option value="0.75">0.75x</option>
+                    <option value="1" selected>1x</option>
+                    <option value="1.25">1.25x</option>
+                    <option value="1.5">1.5x</option>
+                    <option value="1.75">1.75x</option>
+                    <option value="2">2x</option>
+                    <option value="4">4x</option>
+                    <option value="8">8x</option>
+                  </select>
+                  <label class="checkbox-label"><input id="timeline-follow" type="checkbox" aria-controls="survey-map"> Follow location</label>
                 </div>
               </div>
             </div>
@@ -257,6 +285,7 @@
             <p id="kpi-comparison-status" role="status" hidden></p>
             <p id="basemap-status" role="status" hidden></p>
             <button id="retry-basemap" type="button" hidden>Retry basemap</button>
+            </div>
             <details id="sector-key" open hidden>
               <summary>Cell legend</summary>
               <div id="sector-legend"></div>

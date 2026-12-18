@@ -10,7 +10,8 @@ const scalar = value => finite(value) || string(value);
 const rows = (value, key, reading) => arrayOf(value, row =>
   Array.isArray(row) && row.length === 2 && key(row[0]) && reading(row[1]));
 const validLocation = row => record(row) && coordinates(row.coords) && (row.xy === undefined || pair(row.xy)) &&
-  string(row.day) && record(row.radio) && Object.values(row.radio).every(values =>
+  string(row.day) && (row.time === undefined || (Number.isSafeInteger(row.time) && Math.abs(row.time) <= 8.64e15)) &&
+  record(row.radio) && Object.values(row.radio).every(values =>
     arrayOf(values, item => item === null || finite(item)));
 const validMetric = metric => record(metric) && string(metric.key) &&
   rows(metric.series, finite, finite) && rows(metric.histogram, string, finite) && rows(metric.statistics, string, scalar) &&

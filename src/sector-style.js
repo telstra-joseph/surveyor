@@ -45,16 +45,16 @@ export function samplesLinkedToCells(samples, cellIds) {
     siteLinks?.some(({ siteId }) => cellIds.has(siteId))) };
 }
 
-export function linkedPciCells({ sites, pciRat }, samples) {
+export function linkedCells({ sites, pciRat }, samples) {
   const linked = new Set();
   for (const { siteLinks } of samples.features) {
     for (const { siteId } of siteLinks || []) linked.add(siteId);
   }
-  return sites.features.filter(site => site.properties.RAT === pciRat && linked.has(site.id));
+  return sites.features.filter(site => linked.has(site.id) && (!pciRat || site.properties.RAT === pciRat));
 }
 
 export function detectedCellOverlay({ sites, sectors, pciRat }, samples) {
-  const features = linkedPciCells({ sites, pciRat }, samples);
+  const features = linkedCells({ sites, pciRat }, samples);
   const keys = new Set(features.filter(site => site.angles).map(siteSectorKey));
   return { sites: { ...sites, features }, sectors: sectors.filter(sector => keys.has(sectorKey(sector))) };
 }

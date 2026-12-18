@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import { technologyModeKey } from './charts.js';
-import { radioFields, surveyDay, validCoordinates } from './geo.js';
+import { radioFields, surveyDay, surveyTime, validCoordinates } from './geo.js';
 import { addNetworkEvidence, networkColumns, networkFromLabel } from './network.js';
 
 const SHEETS = {
@@ -46,6 +46,7 @@ export async function parseWorkbook(buffer, filename) {
   let rows = 0;
   const geography = {};
   const days = new Set();
+  let previousClock, dayOffset = 0;
   const networkEvidence = new Set();
   if (networkFromLabel(filename) === 'other') networkEvidence.add('other');
   for (const [kind, name] of Object.entries(SHEETS)) {
@@ -85,13 +86,22 @@ export async function parseWorkbook(buffer, filename) {
         rows++;
         const position = rowNumber - headerRow;
         const read = key => columnsByName.has(key) ? row.getCell(columnsByName.get(key)).value : null;
-        const day = surveyDay(scalar(read('Time')), book.properties.date1904);
+        const rawTime = scalar(read('Time'));
+        const day = surveyDay(rawTime, book.properties.date1904);
+        let time = surveyTime(rawTime, day);
+        if (!day && time !== undefined) {
+          // A time-only log may cross midnight; tolerate small out-of-order readings.
+          if (previousClock - time > 43_200_000) dayOffset += 86_400_000;
+          previousClock = time;
+          time += dayOffset;
+        }
         if (day) days.add(day);
         const lon = number(read('Longitude')), lat = number(read('Latitude'));
         const located = validCoordinates(lon, lat);
         // Keep every row: indoor floor plans can position rows without GPS, or in plan units outside lon/lat ranges.
         const planar = !located && lon !== null && lat !== null && (lon !== 0 || lat !== 0);
         geography[position] = { coords: located ? [lon, lat] : null, ...(planar ? { xy: [lon, lat] } : {}), day,
+          ...(time !== undefined && { time }),
           radio: Object.fromEntries(Object.entries(radioFields).map(([rat, keys]) => [rat, keys.map(key => number(read(key)))])) };
         if (profileColumn) {
           const device = label(row.getCell(profileColumn).value);
@@ -132,7 +142,10 @@ export async function parseWorkbook(buffer, filename) {
   if (!metrics.size) throw new Error('No usable KPI data found in the formatted survey sheets.');
   if (days.size === 1) {
     const [day] = days;
-    for (const location of Object.values(geography)) if (!location.day) location.day = day;
+    for (const location of Object.values(geography)) if (!location.day) {
+      location.day = day;
+      if (location.time !== undefined) location.time += Date.parse(day);
+    }
   }
   return {
     filename, profile, rows, warnings, geography, days: [...days].sort(), metrics: [...metrics.values()],
